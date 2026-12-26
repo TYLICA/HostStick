@@ -81,6 +81,7 @@ SPONGE_MAVEN = (
     "org/spongepowered/spongevanilla"
 )
 PAPER_PROJECT_URL = "https://fill.papermc.io/v3/projects/paper"
+PURPUR_API_URL = "https://api.purpurmc.org/v2/purpur"
 
 VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
 
@@ -886,6 +887,183 @@ class PaperBasedProvider(Provider):
         }
 
 
+class PurpurProvider(Provider):
+    """Purpur - a Paper fork with extra configuration options.
+
+    One runnable ``server.jar`` per Minecraft version, from the PurpurMC API.
+    Purpur publishes an MD5 per build (not a SHA-256), so a download is checked
+    against that MD5 and the local file's SHA-256 is recorded for the usual
+    integrity check.
+    """
+
+    software = "purpur"
+    label = "Purpur"
+
+    def _get_json(self, url):
+        request = urllib.request.Request(
+            url,
+            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                payload = response.read()
+        except urllib.error.HTTPError as exc:
+            raise SoftwareError(
+                f"PurpurMC returned HTTP {exc.code} for {url}"
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise SoftwareError(
+                f"Could not contact PurpurMC: {exc}"
+            ) from exc
+        try:
+            return json.loads(payload.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise SoftwareError("PurpurMC returned invalid JSON.") from exc
+
+    def list_versions(self):
+        payload = self._get_json(PURPUR_API_URL)
+        raw = payload.get("versions", []) if isinstance(payload, dict) else []
+        versions = []
+        seen = set()
+        for value in raw:
+            version = str(value).strip()
+            if (
+                version
+                and version not in seen
+                and re.fullmatch(r"[A-Za-z0-9._+-]+", version)
+            ):
+                seen.add(version)
+                versions.append(version)
+        if not versions:
+            raise SoftwareError("PurpurMC returned no available Minecraft versions.")
+        return [
+            {
+                "id": version,
+                "version": version,
+                "software": self.software,
+                "type": "release",
+                "installed": self.is_installed(version),
+            }
+            for version in versions
+        ]
+
+    @staticmethod
+    def _file_sha256(path):
+        digest = hashlib.sha256()
+        with Path(path).open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    @staticmethod
+    def _file_md5(path):
+        digest = hashlib.md5()
+        with Path(path).open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    def is_installed(self, version):
+        try:
+            version = _safe_version(version)
+        except SoftwareError:
+            return False
+        jar = self.source_jar(version)
+        meta = self.metadata(version)
+        if not jar.is_file() or not meta.is_file():
+            return False
+        try:
+            data = json.loads(meta.read_text())
+            return (
+                data.get("software") == self.software
+                and data.get("minecraft_version") == version
+                and data.get("sha256")
+                and self._file_sha256(jar) == data.get("sha256")
+            )
+        except (OSError, ValueError, TypeError):
+            return False
+
+    def _build_info(self, version):
+        meta = self._get_json(f"{PURPUR_API_URL}/{version}/latest")
+        if not isinstance(meta, dict) or not meta.get("build"):
+            raise SoftwareError(
+                f"PurpurMC has no build information for Minecraft {version}."
+            )
+        build = str(meta.get("build"))
+        md5 = str(meta.get("md5") or "").lower()
+        url = f"{PURPUR_API_URL}/{version}/{build}/download"
+        return build, md5, url
+
+    def _finish(self, version, build, md5, destination_jar):
+        actual_md5 = self._file_md5(destination_jar).lower()
+        if not re.fullmatch(r"[0-9a-f]{32}", md5):
+            raise SoftwareError(
+                "PurpurMC did not provide a valid MD5 checksum. "
+                "The download was not installed."
+            )
+        if actual_md5 != md5:
+            try:
+                destination_jar.unlink()
+            except OSError:
+                pass
+            raise SoftwareError(
+                "Purpur download checksum verification failed. "
+                "The downloaded file was discarded."
+            )
+        metadata = {
+            "software": self.software,
+            "minecraft_version": version,
+            "build": build,
+            "channel": "default",
+            "download_name": f"purpur-{version}-{build}.jar",
+            "md5": md5,
+            "sha256": self._file_sha256(destination_jar),
+        }
+        metadata_path = destination_jar.parent / f"{self.software}-install.json"
+        metadata_tmp = destination_jar.parent / f".{self.software}-install.json.tmp"
+        try:
+            metadata_tmp.write_text(
+                json.dumps(metadata, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            os.replace(metadata_tmp, metadata_path)
+        finally:
+            metadata_tmp.unlink(missing_ok=True)
+        return {**metadata, "installed": True, "jar": str(destination_jar)}
+
+    def _require_known(self, version):
+        if version not in {item["id"] for item in self.list_versions()}:
+            raise SoftwareError(
+                f"Purpur does not list Minecraft version {version}."
+            )
+
+    def install_version(self, version):
+        version = _safe_version(version)
+        if self.is_installed(version):
+            return self._result(version)
+        self._require_known(version)
+        build, md5, url = self._build_info(version)
+        destination_jar = self.root / version / "server.jar"
+        _download(url, destination_jar, minimum=1_000_000)
+        return self._finish(version, build, md5, destination_jar)
+
+    def install_version_with_progress(self, version, progress_queue):
+        version = _safe_version(version)
+        if self.is_installed(version):
+            progress_queue.put(("progress", 100, "Already installed"))
+            return self._result(version)
+        self._require_known(version)
+        progress_queue.put(("progress", 10, "Fetching build info..."))
+        build, md5, url = self._build_info(version)
+        progress_queue.put(("progress", 30, "Downloading server JAR..."))
+        destination_jar = self.root / version / "server.jar"
+        _download(url, destination_jar, minimum=1_000_000)
+        progress_queue.put(("progress", 70, "Verifying checksum..."))
+        result = self._finish(version, build, md5, destination_jar)
+        progress_queue.put(("progress", 100, "Installation complete"))
+        return result
+
+
 class ForgeProvider(Provider):
     software = "forge"
     label = "Forge"
@@ -1492,12 +1670,13 @@ class SoftwareCatalog:
             "forge": ForgeProvider(),
             "neoforge": NeoForgeProvider(),
             "sponge": SpongeProvider(),
+            "purpur": PurpurProvider(),
         }
 
     @staticmethod
     def supported():
         return (
-            "vanilla", "paper", "fabric", "spigot", "bukkit",
+            "vanilla", "paper", "purpur", "fabric", "spigot", "bukkit",
             "forge", "neoforge", "sponge",
         )
 

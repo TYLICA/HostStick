@@ -31,6 +31,7 @@ SUPPORT = {
     "forge": ("mod", "forge", "mods", "Forge"),
     "neoforge": ("mod", "neoforge", "mods", "NeoForge"),
     "paper": ("plugin", "paper", "plugins", "Paper"),
+    "purpur": ("plugin", "paper", "plugins", "Purpur"),
     "spigot": ("plugin", "spigot", "plugins", "Spigot"),
     "bukkit": ("plugin", "bukkit", "plugins", "Bukkit"),
     "sponge": ("plugin", "sponge", "plugins", "Sponge"),

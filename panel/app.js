@@ -2546,6 +2546,7 @@ function softwareLabel(software) {
     const labels = {
         vanilla: "Vanilla",
         paper: "Paper",
+        purpur: "Purpur",
         fabric: "Fabric",
         spigot: "Spigot",
         bukkit: "Bukkit",
@@ -2564,6 +2565,7 @@ function modrinthKind(software) {
         forge: "mod",
         neoforge: "mod",
         paper: "plugin",
+        purpur: "plugin",
         spigot: "plugin",
         bukkit: "plugin",
         sponge: "plugin"
