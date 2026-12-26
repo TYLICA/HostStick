@@ -3392,7 +3392,26 @@ async function renderRelay() {
         relay = null;
     }
     state.relay = relay;
-    container.innerHTML = relayPageHtml(relay, state.system || {});
+
+    let access = null;
+    try {
+        access = await apiGet("/api/relay/access");
+    } catch (error) {
+        access = null;
+    }
+    // Attach the live open-connection count to each relay access point.
+    if (access && access.points && relay && relay.tunnels) {
+        const tun = {};
+        relay.tunnels.forEach(function (t) { tun[t.name] = t; });
+        access.points.forEach(function (p) {
+            if (p.scope !== "relay") { return; }
+            const name = p.kind === "panel" ? "panel" : ("server-" + p.label);
+            const t = tun[name];
+            p.open = t ? Number(t.active_conns || 0) : null;
+        });
+    }
+
+    container.innerHTML = relayPageHtml(relay, state.system || {}, access);
     startRelayPolling();
 }
 
@@ -3464,7 +3483,7 @@ function relayWarningHtml() {
         'A relay only ever routes traffic for this one HostStick.</p></div>';
 }
 
-function relayPageHtml(r, info) {
+function relayPageHtml(r, info, access) {
     if (!r) {
         return '<div class="detail-panel">' +
             emptyStateHtml("Relay status unavailable", "The panel could not read relay state.") +
@@ -3478,56 +3497,190 @@ function relayPageHtml(r, info) {
             'Copy the matching <code>hoststick-agent-*</code> binary there.</p></article>';
     }
 
-    // The status box only appears once a relay is set up AND online.
-    const header = !(r.configured && r.connected) ? '' : '<div class="relay-status-row">' +
-        '<article class="network-card"><div class="network-card-header"><div><span class="eyebrow">REMOTE ACCESS</span>' +
-        '<h3>Relay</h3></div><span class="status-pill ' + (r.connected ? '' : 'neutral') + '" id="relay-pill">' +
-        (r.connected ? 'CONNECTED' : (r.agent_running ? 'CONNECTING' : 'OFFLINE')) + '</span></div>' +
-        '<div class="info-grid">' +
-        '<div class="info-row"><span>MODE</span><strong>' + escapeHtml(r.configured ? (r.mode === 'official' ? 'Official' : 'Self-hosted') : '\u2014') + '</strong></div>' +
-        '<div class="info-row"><span>BOX ID</span><strong id="relay-boxid">' + escapeHtml(r.box_id || '\u2014') + '</strong></div>' +
-        '<div class="info-row"><span>PUBLIC HOST</span><strong>' + escapeHtml(r.public_host || '\u2014') + '</strong></div>' +
-        '<div class="info-row"><span>AGENT</span><strong>' + (r.agent_running ? 'running' : 'stopped') + '</strong></div>' +
-        '</div></article></div>';
-
-    if (!r.configured) {
-        return header +
-            '<article class="network-card network-card-wide">' +
-            '<div class="network-card-header"><div><span class="eyebrow">GET ONLINE</span><h3>Set up online networking</h3></div>' +
-            '<span class="status-pill neutral">OFFLINE</span></div>' +
-            '<p class="muted">Run your own relay on an always-on Linux machine (free) or use the official HostStick relay. ' +
-            'Players then reach your servers from anywhere \u2014 no port forwarding, and your home IP stays hidden.</p>' +
-            '<div class="relay-choice">' +
-            '<button class="relay-choice-btn is-official" type="button" data-relay-official>' +
-            '<span class="rc-title">Official relay</span>' +
-            '<span class="rc-sub">(coming soon)</span></button>' +
-            '<button class="relay-choice-btn is-self" type="button" data-relay-setup>' +
-            '<span class="rc-title">Your own relay</span>' +
-            '<span class="rc-sub">Self-hosted</span></button>' +
-            '</div>' +
-            relayWarningHtml() +
-            '</article>' + relayLocalCardHtml(info);
+    const parts = [];
+    if (r.configured || r.connected) {
+        parts.push(reachabilityCardHtml(access, r));
     }
+    if (r.configured && r.connected) {
+        parts.push(relayStatusCardHtml(r));
+    }
+    parts.push(r.configured ? relayManageCardHtml(r) : relaySetupCardHtml(r));
+    return parts.join("");
+}
 
-    return header + relayTunnelsCardHtml(r) +
-        '<article class="network-card network-card-wide">' +
+function scopeLabel(scope) {
+    if (scope === "relay") { return "RELAY"; }
+    if (scope === "lan") { return "LAN"; }
+    return "THIS DEVICE";
+}
+
+function relayStatusCardHtml(r) {
+    const stat = function (label, value, id) {
+        return '<div class="relay-stat"><span>' + label + '</span><strong' +
+            (id ? ' id="' + id + '"' : '') + '>' + escapeHtml(value) + '</strong></div>';
+    };
+    const pill = r.connected ? 'CONNECTED' : (r.agent_running ? 'CONNECTING' : 'OFFLINE');
+    return '<article class="network-card network-card-wide">' +
+        '<div class="network-card-header"><div><span class="eyebrow">RELAY</span><h3>Status</h3></div>' +
+        '<span class="status-pill ' + (r.connected ? '' : 'neutral') + '" id="relay-pill">' + pill + '</span></div>' +
+        '<div class="relay-stat-grid">' +
+        stat("MODE", r.mode === 'official' ? 'Official' : 'Self-hosted') +
+        stat("BOX ID", r.box_id || '-', "relay-boxid") +
+        stat("PUBLIC HOST", r.public_host || '-') +
+        stat("AGENT", r.agent_running ? 'running' : 'stopped') +
+        stat("RELAY", r.relay_host ? (r.relay_host + ':' + r.relay_port) : '-') +
+        stat("REMOTE PASSWORD", r.remote_password_set ? 'set' : 'not set') +
+        stat("RECONNECTS", String(Number(r.reconnects || 0))) +
+        '</div></article>';
+}
+
+function relayManageCardHtml(r) {
+    return '<article class="network-card network-card-wide">' +
         '<div class="network-card-header"><div><span class="eyebrow">MANAGE</span><h3>Relay link</h3></div></div>' +
-        '<div class="info-grid">' +
-        '<div class="info-row"><span>RELAY</span><strong>' + escapeHtml((r.relay_host || '\u2014') + (r.relay_host ? ':' + r.relay_port : '')) + '</strong></div>' +
-        '<div class="info-row"><span>MODE</span><strong>' + escapeHtml(r.mode === 'official' ? 'Official' : 'Self-hosted') + '</strong></div>' +
-        '<div class="info-row"><span>REMOTE PASSWORD</span><strong>' + (r.remote_password_set ? 'set' : 'NOT SET') + '</strong></div>' +
-        '<div class="info-row"><span>RECONNECTS</span><strong>' + Number(r.reconnects || 0) + '</strong></div>' +
-        '</div>' +
         '<div class="relay-actions">' +
         '<button class="secondary-button" type="button" data-relay-setup>Edit settings</button>' +
         '<button class="secondary-button" type="button" data-relay-log>View agent log</button>' +
         '<button class="danger-button" type="button" data-relay-disconnect>Disconnect</button>' +
         '</div>' +
-        (r.mode === 'official' ? '' :
-            '<button class="relay-official-sm" type="button" data-relay-official>Switch to official relay \u2192</button>') +
         relayWarningHtml() +
-        '</article>' + relayLocalCardHtml(info);
+        '</article>';
 }
+
+function relaySetupCardHtml(r) {
+    return '<article class="network-card network-card-wide">' +
+        '<div class="network-card-header"><div><span class="eyebrow">GET ONLINE</span><h3>Set up online networking</h3></div>' +
+        '<span class="status-pill neutral">OFFLINE</span></div>' +
+        '<p class="muted">Run your own relay on an always-on Linux machine (free). ' +
+        'Players then reach your servers from anywhere, with no port forwarding, and your home IP stays hidden.</p>' +
+        '<div class="relay-choice">' +
+        '<button class="relay-choice-btn is-official" type="button" data-relay-official>' +
+        '<span class="rc-title">Official relay</span>' +
+        '<span class="rc-sub">(coming soon)</span></button>' +
+        '<button class="relay-choice-btn is-self" type="button" data-relay-setup>' +
+        '<span class="rc-title">Your own relay</span>' +
+        '<span class="rc-sub">Self-hosted</span></button>' +
+        '</div>' +
+        relayWarningHtml() +
+        '</article>';
+}
+
+function reachabilityCardHtml(access, r) {
+    const points = (access && access.points) || [];
+    if (!points.length) {
+        return '<article class="network-card network-card-wide">' +
+            '<div class="network-card-header"><div><span class="eyebrow">ACCESS</span><h3>Reachability checker</h3></div></div>' +
+            '<p class="muted">No access points to check yet.</p></article>';
+    }
+    return '<article class="network-card network-card-wide">' +
+        '<div class="network-card-header"><div><span class="eyebrow">ACCESS</span><h3>Reachability checker</h3></div>' +
+        '<button class="secondary-button sm" type="button" data-reach-all>Check all</button></div>' +
+        '<p class="muted">Every address this HostStick is reachable on. Press Check to test it from this machine.</p>' +
+        '<div class="reach-list" id="reach-list">' + reachGroupsHtml(points) + '</div>' +
+        '</article>';
+}
+
+function reachGroupsHtml(points) {
+    const order = [];
+    const groups = {};
+    points.forEach(function (p) {
+        const key = p.kind + ":" + p.label;
+        if (!groups[key]) { groups[key] = { label: p.label, rows: [] }; order.push(key); }
+        groups[key].rows.push(p);
+    });
+    return order.map(function (key) {
+        const g = groups[key];
+        return '<div class="reach-group">' +
+            '<div class="reach-group-label">' + escapeHtml(g.label) + '</div>' +
+            g.rows.map(reachRowHtml).join("") +
+            '</div>';
+    }).join("");
+}
+
+function reachRowHtml(p) {
+    const openBadge = (p.scope === "relay" && p.open !== null && p.open !== undefined)
+        ? '<span class="reach-open">' + Number(p.open) + ' open</span>' : '';
+    return '<div class="reach-row" data-point="' + escapeHtml(p.id) + '">' +
+        '<span class="reach-scope scope-' + escapeHtml(p.scope) + '">' + scopeLabel(p.scope) + '</span>' +
+        '<code class="reach-addr">' + escapeHtml(p.address) + '</code>' +
+        openBadge +
+        '<span class="reach-light" data-state="idle" title="Not checked yet"></span>' +
+        '<button class="secondary-button sm" type="button" data-reach-check>Check</button>' +
+        '<button class="secondary-button sm reach-issue-btn" type="button" data-reach-issue hidden>Identify issue</button>' +
+        '</div>';
+}
+
+async function checkAccessPoint(btn) {
+    const row = btn.closest(".reach-row");
+    if (!row) { return; }
+    const id = row.getAttribute("data-point");
+    const light = row.querySelector(".reach-light");
+    const issueBtn = row.querySelector("[data-reach-issue]");
+    btn.disabled = true;
+    if (light) { light.dataset.state = "checking"; light.title = "Checking"; }
+    try {
+        const res = await apiPost("/api/relay/check", { id: id });
+        const ok = !!res.reachable;
+        if (light) {
+            light.dataset.state = ok ? "ok" : "bad";
+            light.title = ok ? ("Reachable" + (res.ms != null ? " (" + res.ms + " ms)" : "")) : "Not reachable";
+        }
+        if (issueBtn) { issueBtn.hidden = ok; }
+        row.__reach = res;
+    } catch (error) {
+        if (light) { light.dataset.state = "bad"; light.title = errText(error); }
+        if (issueBtn) { issueBtn.hidden = false; }
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+async function checkAllAccess() {
+    const buttons = Array.prototype.slice.call(document.querySelectorAll("#reach-list .reach-row [data-reach-check]"));
+    for (let i = 0; i < buttons.length; i++) { await checkAccessPoint(buttons[i]); }
+}
+
+function openReachIssue(row) {
+    const id = row.getAttribute("data-point");
+    const addrEl = row.querySelector(".reach-addr");
+    const address = addrEl ? addrEl.textContent : "";
+    const groupEl = row.closest(".reach-group");
+    const labelEl = groupEl ? groupEl.querySelector(".reach-group-label") : null;
+    const label = labelEl ? labelEl.textContent : "";
+
+    const existing = $("reach-issue-backdrop");
+    if (existing) { existing.remove(); }
+    document.body.insertAdjacentHTML("beforeend",
+        '<div class="modal-backdrop" id="reach-issue-backdrop"><div class="modal reach-issue-modal">' +
+        '<div class="modal-header"><div><span class="eyebrow">DIAGNOSIS</span><h2>Identify issue</h2></div>' +
+        '<button class="icon-button" type="button" id="reach-issue-close" aria-label="Close">\u00d7</button></div>' +
+        '<p class="muted">' + escapeHtml(label ? (label + '  \u00b7  ' + address) : address) + '</p>' +
+        '<div id="reach-issue-body" class="reach-issue-body">' +
+        '<div class="reach-analysing"><span class="spinner"></span>Analysing\u2026</div>' +
+        '</div></div></div>');
+
+    const started = Date.now();
+    const render = function (res) {
+        const body = $("reach-issue-body");
+        if (!body) { return; }
+        let html;
+        if (res && res.reachable) {
+            html = '<p class="reach-ok">This address responded. It looks reachable now.</p>';
+        } else {
+            const reasons = (res && res.reasons) || ["The address did not respond."];
+            html = '<p class="muted">Possible reasons it is not reachable:</p>' +
+                '<ul class="reach-reasons">' + reasons.map(function (x) {
+                    return '<li>' + escapeHtml(x) + '</li>';
+                }).join("") + '</ul>';
+        }
+        const wait = Math.max(0, 1000 - (Date.now() - started));
+        setTimeout(function () { body.innerHTML = html; }, wait);
+    };
+
+    apiPost("/api/relay/check", { id: id }).then(render).catch(function (error) {
+        render({ reachable: false, reasons: [errText(error)] });
+    });
+}
+
 
 function relayTunnelsCardHtml(r) {
     return '<article class="network-card network-card-wide">' +
@@ -3742,6 +3895,23 @@ document.addEventListener("click", async function (event) {
         } catch (error) {
             toast("Relay", errText(error), "error");
         }
+    }
+});
+
+document.addEventListener("click", function (event) {
+    const checkBtn = event.target.closest("[data-reach-check]");
+    if (checkBtn) { event.preventDefault(); checkAccessPoint(checkBtn); return; }
+    if (event.target.closest("[data-reach-all]")) { event.preventDefault(); checkAllAccess(); return; }
+    const issueBtn = event.target.closest("[data-reach-issue]");
+    if (issueBtn) {
+        event.preventDefault();
+        const row = issueBtn.closest(".reach-row");
+        if (row) { openReachIssue(row); }
+        return;
+    }
+    if (event.target.closest("#reach-issue-close")) {
+        const b = $("reach-issue-backdrop");
+        if (b) { b.remove(); }
     }
 });
 

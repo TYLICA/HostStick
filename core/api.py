@@ -4,6 +4,7 @@ import json
 import mimetypes
 import os
 import secrets
+import socket
 import threading
 import time
 
@@ -367,6 +368,185 @@ class HostStickAPI:
         except Exception:
             pass
         return tunnels
+
+    # ---------------------------------------------------------
+    # Reachability checker (panel + game access points)
+    # ---------------------------------------------------------
+
+    def _access_point(self, base_id, label, kind, scope, host, port, url=""):
+        return {
+            "id": "%s-%s" % (base_id, scope),
+            "kind": kind,
+            "label": label,
+            "scope": scope,
+            "host": str(host),
+            "port": int(port),
+            "address": "%s:%d" % (host, int(port)),
+            "url": url,
+        }
+
+    def relay_access_points(self):
+        """Every address this HostStick can be reached on, for the checker."""
+        relay = self.get_relay()
+        public_host = str(relay.get("public_host") or "")
+        relay_visible = bool(relay.get("configured") or relay.get("connected"))
+
+        try:
+            info = get_system_info()
+        except Exception:
+            info = {}
+
+        def _is_usable_lan(host):
+            if host.startswith("127."):
+                return False
+            if host.startswith("172.") or host.startswith("100."):
+                return False
+            return True
+
+        lan = ""
+        fallback = ""
+        for addr in (info.get("addresses") or []):
+            text = str(addr)
+            host = text.rsplit(":", 1)[0] if ":" in text else text
+            if not fallback:
+                fallback = host
+            if _is_usable_lan(host):
+                lan = host
+                break
+        if not lan:
+            lan = fallback
+
+        points = []
+        points.append(self._access_point("panel", "Panel", "panel", "local",
+            "127.0.0.1", PANEL_PUBLIC_PORT, "http://127.0.0.1:%d" % PANEL_PUBLIC_PORT))
+        if lan:
+            points.append(self._access_point("panel", "Panel", "panel", "lan",
+                lan, PANEL_PUBLIC_PORT, "http://%s:%d" % (lan, PANEL_PUBLIC_PORT)))
+        if relay_visible and public_host:
+            points.append(self._access_point("panel", "Panel", "panel", "relay",
+                public_host, PANEL_PUBLIC_PORT, "http://%s:%d" % (public_host, PANEL_PUBLIC_PORT)))
+
+        try:
+            servers = self.controller.list_servers()
+        except Exception:
+            servers = []
+        for server in servers:
+            name = server.get("name")
+            port = server.get("port")
+            if not name or not port:
+                continue
+            base = "server-" + str(name)
+            points.append(self._access_point(base, str(name), "server", "local",
+                "127.0.0.1", int(port)))
+            if lan:
+                points.append(self._access_point(base, str(name), "server", "lan",
+                    lan, int(port)))
+            if relay_visible and public_host and server.get("relay_enabled", True) is not False:
+                points.append(self._access_point(base, str(name), "server", "relay",
+                    public_host, int(port)))
+
+        return {
+            "points": points,
+            "lan": lan,
+            "hostname": info.get("hostname", ""),
+            "public_host": public_host,
+        }
+
+    def _probe(self, host, port, timeout=2.0):
+        started = time.time()
+        try:
+            with socket.create_connection((str(host), int(port)), timeout=timeout):
+                return {"reachable": True, "ms": int((time.time() - started) * 1000)}
+        except OSError as error:
+            return {"reachable": False, "ms": None, "error": str(error)}
+
+    def _diagnose(self, point, reachable):
+        """Where the connection stops, as a list of likely reasons."""
+        if reachable:
+            return []
+        scope = point.get("scope")
+        kind = point.get("kind")
+        port = int(point.get("port") or 0)
+        relay = self.get_relay()
+        local_open = self._probe("127.0.0.1", port, 1.5).get("reachable", False)
+
+        server_running = None
+        server_name = ""
+        if kind == "server":
+            server_name = point["id"][len("server-"):]
+            try:
+                for server in self.controller.list_servers():
+                    if server.get("name") == server_name:
+                        server_running = (str(server.get("state", "")).upper() == "RUNNING")
+                        break
+            except Exception:
+                pass
+
+        reasons = []
+
+        if kind == "server" and server_running is False:
+            reasons.append(
+                "The server \"%s\" is not running, so nothing is listening for it." % server_name)
+
+        if scope == "local":
+            if not local_open:
+                reasons.append(
+                    "Nothing is listening on 127.0.0.1:%d. %s" % (
+                        port, "Start the server." if kind == "server" else "The panel is not running."))
+        elif scope == "lan":
+            if not local_open:
+                reasons.append(
+                    "It is not running locally (127.0.0.1:%d refused), so it cannot be reached on the LAN." % port)
+            else:
+                reasons.append(
+                    "It is running but bound to localhost only, so the LAN address is closed. "
+                    "Turn the LOCAL (LAN) switch on for this %s." % ("server" if kind == "server" else "panel"))
+        elif scope == "relay":
+            if not relay.get("agent_running"):
+                reasons.append("The relay tunnel agent is not running on this machine.")
+            if not relay.get("connected"):
+                extra = relay.get("last_error")
+                reasons.append("Not connected to the relay" + ((": %s" % extra) if extra else "."))
+            if not local_open:
+                reasons.append(
+                    "Nothing is listening locally on 127.0.0.1:%d, so the relay has nothing to forward." % port)
+            if relay.get("connected") and local_open:
+                reasons.append(
+                    "The tunnel is connected and the service is up locally, but the public address is "
+                    "not reachable from here. That usually means the router is not forwarding port %d to "
+                    "this machine, or the relay host or a firewall is blocking it." % port)
+
+        if not reasons:
+            reasons.append(
+                "The address did not respond. The target may be down, firewalled, or not accepting connections yet.")
+
+        return reasons
+
+    def relay_check(self, data):
+        point_id = str((data or {}).get("id") or "")
+        point = None
+        for candidate in self.relay_access_points().get("points", []):
+            if candidate.get("id") == point_id:
+                point = candidate
+                break
+        if point is None:
+            return {"success": False, "error": "Unknown access point."}
+        probe = self._probe(point["host"], point["port"])
+        reachable = bool(probe.get("reachable"))
+        # A relay's public listener accepts a connection even when the thing
+        # behind it is down, so for relay points confirm the local service is
+        # actually up before calling it reachable.
+        if reachable and point.get("scope") == "relay":
+            if not self._probe("127.0.0.1", point["port"], 1.5).get("reachable"):
+                reachable = False
+        return {
+            "success": True,
+            "reachable": reachable,
+            "ms": probe.get("ms"),
+            "error": probe.get("error", ""),
+            "target": point,
+            "reasons": self._diagnose(point, reachable),
+        }
 
     def get_relay(self):
         """Combined relay + tunnel-agent status for the panel."""
@@ -2144,6 +2324,10 @@ class HostStickAPI:
                         self.send_json(api.get_relay())
                         return
 
+                    if path == "/api/relay/access":
+                        self.send_json(api.relay_access_points())
+                        return
+
                     if path == "/api/billing":
                         self.send_json(api.get_billing())
                         return
@@ -2588,6 +2772,10 @@ class HostStickAPI:
 
                     if path == "/api/relay/connect":
                         self.send_json(api.relay_connect(self.read_json()))
+                        return
+
+                    if path == "/api/relay/check":
+                        self.send_json(api.relay_check(self.read_json()))
                         return
 
                     if path == "/api/relay/disconnect":
