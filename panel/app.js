@@ -3598,10 +3598,17 @@ function reachRowHtml(p) {
     // Keep the Server column narrow: names longer than 12 characters are
     // truncated with an ellipsis (the full name stays in the tooltip).
     const shown = full.length > 12 ? full.slice(0, 12) + "\u2026" : full;
+    // Offer a break after the colon so a narrow screen wraps the address as
+    // "host" / ":port" instead of splitting a number.
+    const addr = String(p.address || "");
+    const colon = addr.lastIndexOf(":");
+    const addrHtml = colon >= 0
+        ? escapeHtml(addr.slice(0, colon + 1)) + "<wbr>" + escapeHtml(addr.slice(colon + 1))
+        : escapeHtml(addr);
     return '<tr class="reach-row" data-point="' + escapeHtml(p.id) + '">' +
         '<td><span class="reach-type type-' + escapeHtml(p.scope) + '">' + scopeLabel(p.scope) + '</span></td>' +
         '<td class="reach-server" title="' + escapeHtml(full) + '">' + escapeHtml(shown) + '</td>' +
-        '<td><code class="reach-addr">' + escapeHtml(p.address) + '</code></td>' +
+        '<td><code class="reach-addr">' + addrHtml + '</code></td>' +
         '<td class="reach-status">' +
         '<button class="secondary-button sm reach-issue-btn" type="button" data-reach-issue hidden>Identify issue</button>' +
         '<button class="secondary-button sm" type="button" data-reach-check>Check</button>' +

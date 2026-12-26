@@ -3873,6 +3873,22 @@ button:disabled {
 .reach-issue-btn { border-color: rgba(242, 200, 102, .5) !important; color: #f2c866 !important; }
 .reach-issue-btn[hidden] { display: none; }
 
+/* Phone: shrink the reachability table so the buttons and the status light
+   stay inside the card instead of spilling past its right border. */
+@media (max-width: 650px) {
+    .reach-table { font-size: 10.5px; }
+    .reach-table th { padding: 5px 4px; font-size: 8px; letter-spacing: .05em; }
+    .reach-table td { padding: 5px 4px; }
+    .reach-type { font-size: 8px; padding: 2px 5px; letter-spacing: .04em; }
+    .reach-server { max-width: 8ch; }
+    /* Let the address wrap at the colon (a <wbr> after it) so it can never
+       force the table wider than the card. */
+    .reach-addr { font-size: 10px; white-space: normal; }
+    .reach-status { gap: 5px; }
+    .reach-light { width: 9px; height: 9px; }
+    .reach-table .secondary-button.sm { padding: 3px 6px; font-size: 9.5px; min-height: 0; }
+}
+
 /* Compact relay status grid */
 .relay-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); gap: 10px; margin-top: 8px; }
 .relay-stat {
