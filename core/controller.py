@@ -240,6 +240,11 @@ class ServerController:
                 "secure_access",
                 False
             ),
+            "relay_enabled": getattr(
+                server,
+                "relay_enabled",
+                True
+            ),
             "memory": memory,
 
             "memory_used_bytes": (
@@ -795,6 +800,11 @@ class ServerController:
                         server,
                         "secure_access",
                         False
+                    ),
+                    "relay_enabled": getattr(
+                        server,
+                        "relay_enabled",
+                        True
                     ),
                     "error": str(error),
                     "port_changes": [],

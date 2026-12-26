@@ -127,9 +127,12 @@ class Server:
     management_port: int = 0
     # Take part in the scheduled "restart all" job.
     include_in_restart: bool = False
-    # Model A: bind the game server to localhost and expose it to paired
-    # devices only, through the panel's TCP gate.
+    # Local accessibility. False = the game port also binds the LAN
+    # ("Local (LAN)" switch on); True = localhost only, so just this computer
+    # and the relay tunnel reach it ("Local (LAN)" switch off).
     secure_access: bool = False
+    # Publish this server's port through the relay tunnel ("Relay" switch).
+    relay_enabled: bool = True
     # Minecraft game rules managed by HostStick: {logical_key: value}.
     # They are re-applied every time the server starts.
     gamerules: dict = field(default_factory=dict)
@@ -153,6 +156,7 @@ KNOWN_KEYS = {
     "management_port",
     "include_in_restart",
     "secure_access",
+    "relay_enabled",
     "gamerules",
 }
 
@@ -208,6 +212,9 @@ class ServerManager:
             "include_in_restart": bool(server.include_in_restart),
             "secure_access": bool(
                 getattr(server, "secure_access", False)
+            ),
+            "relay_enabled": bool(
+                getattr(server, "relay_enabled", True)
             ),
             "gamerules": dict(server.gamerules or {}),
         })
@@ -403,6 +410,7 @@ class ServerManager:
             management_port=management_port,
             include_in_restart=bool(data.get("include_in_restart", False)),
             secure_access=bool(data.get("secure_access", False)),
+            relay_enabled=bool(data.get("relay_enabled", True)),
             gamerules=gamerules,
             extra={
                 key: value

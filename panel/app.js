@@ -3406,16 +3406,52 @@ function localLanAddress(server) {
     return host + ":" + String(server.port || "");
 }
 
+function accessToggleHtml(kind, on, disabled) {
+    return '<label class="mini-toggle' + (disabled ? " is-disabled" : "") + '">' +
+        '<input type="checkbox" data-access-toggle="' + kind + '"' +
+        (on && !disabled ? " checked" : "") +
+        (disabled ? " disabled" : "") + '>' +
+        '<span class="mini-slider"></span>' +
+        '</label>';
+}
+
+function refreshAddressCard(server) {
+    const card = document.getElementById("server-address-card");
+    if (card) { card.outerHTML = serverAddressCardHtml(server); }
+}
+
 function serverAddressCardHtml(server) {
-    const relay = relayAddressFor(server.name);
-    return '<div class="server-address-card">' +
+    const relay = state.relay || {};
+    const relayAvailable = !!(relay.configured || relay.connected);
+    const relayOn = server.relay_enabled !== false;
+    const localOn = !server.secure_access;
+    const localhost = "127.0.0.1:" + String(server.port || "");
+    const localAddr = localLanAddress(server);
+    const relayAddr = relayAddressFor(server.name);
+
+    let relayValue;
+    if (!relayAvailable) {
+        relayValue = '<em class="muted">No relay connected</em>';
+    } else if (!relayOn) {
+        relayValue = '<em class="muted">Off \u2014 not published</em>';
+    } else if (relayAddr) {
+        relayValue = '<code>' + escapeHtml(relayAddr) + '</code>';
+    } else {
+        relayValue = '<em class="muted">Connecting\u2026</em>';
+    }
+
+    return '<div class="server-address-card" id="server-address-card">' +
+        '<div class="addr-row addr-plain"><span class="addr-label">LOCALHOST</span>' +
+        '<code>' + escapeHtml(localhost) + '</code>' +
+        '<span class="addr-note">always available on this computer</span></div>' +
         '<div class="addr-row"><span class="addr-label">LOCAL (LAN)</span>' +
-        '<code>' + escapeHtml(localLanAddress(server)) + '</code></div>' +
+        '<code' + (localOn ? "" : ' class="addr-off"') + '>' + escapeHtml(localAddr) + '</code>' +
+        (localOn ? "" : '<span class="addr-sub">localhost only</span>') +
+        '<span class="addr-switch">' + accessToggleHtml("local", localOn, false) + '</span></div>' +
         '<div class="addr-row"><span class="addr-label">RELAY</span>' +
-        (relay
-            ? '<code>' + escapeHtml(relay) + '</code>'
-            : '<em class="muted">Not connected to a relay</em>') +
-        '</div></div>';
+        relayValue +
+        '<span class="addr-switch">' + accessToggleHtml("relay", relayOn, !relayAvailable) + '</span></div>' +
+        '</div>';
 }
 
 function relayWarningHtml() {
@@ -6873,16 +6909,6 @@ async function renderConfigTab(server) {
         '<input type="file" id="icon-file-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>' +
         '</div></div>';
 
-    html += '<div class="cfg-section" id="cfg-sec-access"><h4>Access</h4>' +
-        '<label class="toggle-control secure-toggle">' +
-        '<input type="checkbox" id="cfg-secure" data-secure-toggle' + (server.secure_access ? " checked" : "") + '>' +
-        '<span class="toggle-slider"></span>' +
-        '<span class="toggle-text"><strong>Secure access</strong>' +
-        '<small id="cfg-secure-hint">' + (server.secure_access
-            ? "On \u2014 this server listens on localhost only (reachable by the host and the relay tunnel)."
-            : "Off \u2014 this server is reachable directly on your LAN.") + '</small></span>' +
-        '</label>' +
-        '<p class="detail-panel-description" id="cfg-secure-note">Restart the server for a change to take effect.</p></div>';
 
     html += '</div>';
 
@@ -6893,41 +6919,57 @@ async function renderConfigTab(server) {
 
 
 document.addEventListener("change", async function (event) {
-    const input = event.target.closest("[data-secure-toggle]");
+    const input = event.target.closest("[data-access-toggle]");
     if (!input) { return; }
 
     const name = state.currentServer;
     if (!name) { return; }
 
-    const enabled = !!input.checked;
+    const server = findServer(name);
+    if (!server) { return; }
+
+    const kind = input.dataset.accessToggle;
+    const on = !!input.checked;
+    const payload = kind === "local" ? { local: on } : { relay: on };
+
     input.disabled = true;
 
     try {
-        const result = await apiPost(serverApi(name, "/secure-access"), { enabled: enabled });
+        const result = await apiPost(serverApi(name, "/access"), payload);
 
-        const server = findServer(name);
-        if (server) {
-            server.secure_access = !!(result && typeof result.secure_access === "boolean"
-                ? result.secure_access
-                : enabled);
+        if (result && typeof result.secure_access === "boolean") {
+            server.secure_access = result.secure_access;
+        }
+        if (result && typeof result.relay_enabled === "boolean") {
+            server.relay_enabled = result.relay_enabled;
         }
 
-        // Update the description in place. This is the whole point of the
-        // fix: no page reload and no tab re-render, so every other unsaved
-        // field on the Configuration form is left exactly as the user left it.
-        const hint = $("cfg-secure-hint");
-        if (hint) {
-            hint.textContent = enabled
-                ? "On \u2014 this server listens on localhost only (reachable by the host and the relay tunnel)."
-                : "Off \u2014 this server is reachable directly on your LAN.";
-        }
+        // Rebuild just the address card: no page or tab re-render, so nothing
+        // else on the server page is disturbed.
+        refreshAddressCard(server);
 
-        toast("Secure access", enabled
-            ? "Enabled. Restart the server to apply."
-            : "Disabled. Restart the server to apply.");
+        if (kind === "local") {
+            toast("Local access", on
+                ? "Reachable on your LAN. Restart the server to apply."
+                : "Localhost only. Restart the server to apply.");
+        } else {
+            toast("Relay access", on
+                ? "Published through the relay."
+                : "No longer published through the relay.");
+
+            // The agent takes a moment to publish or withdraw the port, so
+            // re-read the relay status shortly after and repaint the address.
+            window.setTimeout(async function () {
+                try {
+                    state.relay = await apiGet("/api/relay");
+                    const current = findServer(name);
+                    if (current) { refreshAddressCard(current); }
+                } catch (error) { /* ignore */ }
+            }, 1500);
+        }
     } catch (error) {
-        input.checked = !enabled;
-        toast("Secure access", errText(error), "error");
+        input.checked = !on;
+        toast("Access", errText(error), "error");
     } finally {
         input.disabled = false;
     }
@@ -8953,9 +8995,9 @@ const TOUR_STEPS = [
         tab: "configuration"
     },
     {
-        selector: "#cfg-sec-access",
-        title: "Access and the server icon",
-        text: "Secure access keeps the server on localhost; turn it off to let your Wi-Fi players join. The icon above is what players see in their list.",
+        selector: "#cfg-sec-icon",
+        title: "The server icon",
+        text: "The icon here is what players see next to your server in their multiplayer list.",
         advance: "next",
         route: "#current-server",
         tab: "configuration"

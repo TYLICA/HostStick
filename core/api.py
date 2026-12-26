@@ -338,6 +338,9 @@ class HostStickAPI:
             for server in self.controller.list_servers():
                 name = server.get("name")
                 port = server.get("port")
+                # Servers with their "Relay" switch off are not published.
+                if server.get("relay_enabled", True) is False:
+                    continue
                 if name and port:
                     tunnels.append({
                         "name": "server-" + str(name),
@@ -996,6 +999,32 @@ class HostStickAPI:
             "success": True,
             "name": name,
             "secure_access": server.secure_access,
+        }
+
+    def set_access(self, name, local=None, relay=None):
+        """Set the Local (LAN) and/or Relay access switches for one server.
+
+        local: True  -> reachable on the LAN   (secure_access = False)
+               False -> localhost only         (secure_access = True)
+        relay: True  -> published through the relay tunnel (relay_enabled)
+        """
+        server = self._server(name)
+        if server is None:
+            raise FileNotFoundError(
+                f"Server '{name}' was not found."
+            )
+        if local is not None:
+            server.secure_access = not bool(local)
+        if relay is not None:
+            server.relay_enabled = bool(relay)
+        self.server_manager.save_server(server)
+        # Publish or withdraw the relay port straight away.
+        self._sync_relay_tunnels()
+        return {
+            "success": True,
+            "name": name,
+            "secure_access": bool(server.secure_access),
+            "relay_enabled": bool(getattr(server, "relay_enabled", True)),
         }
 
     # ---------------------------------------------------------
@@ -2846,6 +2875,16 @@ class HostStickAPI:
                                 api.set_secure_access(
                                     name,
                                     bool(data.get("enabled")),
+                                )
+                            )
+                            return
+
+                        if action == "access":
+                            self.send_json(
+                                api.set_access(
+                                    name,
+                                    local=data.get("local"),
+                                    relay=data.get("relay"),
                                 )
                             )
                             return
