@@ -936,6 +936,11 @@ class PurpurProvider(Provider):
                 versions.append(version)
         if not versions:
             raise SoftwareError("PurpurMC returned no available Minecraft versions.")
+
+        # PurpurMC lists versions oldest-first; the panel - like every other
+        # software - shows newest first, so flip the list.
+        versions = list(reversed(versions))
+
         return [
             {
                 "id": version,
