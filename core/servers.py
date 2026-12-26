@@ -132,7 +132,9 @@ class Server:
     # and the relay tunnel reach it ("Local (LAN)" switch off).
     secure_access: bool = False
     # Publish this server's port through the relay tunnel ("Relay" switch).
-    relay_enabled: bool = True
+    # New servers default to OFF (LAN on); servers that predate this field keep
+    # whatever they had (load_server's default is True - see below).
+    relay_enabled: bool = False
     # Minecraft game rules managed by HostStick: {logical_key: value}.
     # They are re-applied every time the server starts.
     gamerules: dict = field(default_factory=dict)
@@ -214,7 +216,7 @@ class ServerManager:
                 getattr(server, "secure_access", False)
             ),
             "relay_enabled": bool(
-                getattr(server, "relay_enabled", True)
+                getattr(server, "relay_enabled", False)
             ),
             "gamerules": dict(server.gamerules or {}),
         })
@@ -410,6 +412,7 @@ class ServerManager:
             management_port=management_port,
             include_in_restart=bool(data.get("include_in_restart", False)),
             secure_access=bool(data.get("secure_access", False)),
+            # Servers that predate this field stay as they were (published).
             relay_enabled=bool(data.get("relay_enabled", True)),
             gamerules=gamerules,
             extra={

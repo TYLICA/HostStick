@@ -3441,16 +3441,15 @@ function serverAddressCardHtml(server) {
     }
 
     return '<div class="server-address-card" id="server-address-card">' +
-        '<div class="addr-row addr-plain"><span class="addr-label">LOCALHOST</span>' +
-        '<code>' + escapeHtml(localhost) + '</code>' +
-        '<span class="addr-note">always available on this computer</span></div>' +
-        '<div class="addr-row"><span class="addr-label">LOCAL (LAN)</span>' +
-        '<code' + (localOn ? "" : ' class="addr-off"') + '>' + escapeHtml(localAddr) + '</code>' +
-        (localOn ? "" : '<span class="addr-sub">localhost only</span>') +
-        '<span class="addr-switch">' + accessToggleHtml("local", localOn, false) + '</span></div>' +
-        '<div class="addr-row"><span class="addr-label">RELAY</span>' +
-        relayValue +
-        '<span class="addr-switch">' + accessToggleHtml("relay", relayOn, !relayAvailable) + '</span></div>' +
+        '<div class="addr-row"><span class="addr-switch-space"></span>' +
+        '<span class="addr-label">LOCALHOST</span>' +
+        '<code>' + escapeHtml(localhost) + '</code></div>' +
+        '<div class="addr-row"><span class="addr-switch">' + accessToggleHtml("local", localOn, false) + '</span>' +
+        '<span class="addr-label">LOCAL (LAN)</span>' +
+        '<code' + (localOn ? "" : ' class="addr-off"') + '>' + escapeHtml(localAddr) + '</code></div>' +
+        '<div class="addr-row"><span class="addr-switch">' + accessToggleHtml("relay", relayOn, !relayAvailable) + '</span>' +
+        '<span class="addr-label">RELAY</span>' +
+        relayValue + '</div>' +
         '</div>';
 }
 

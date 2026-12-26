@@ -4264,10 +4264,9 @@ body.tour-active .content {
 
 
 /* ---- Access switches on the server address card (2026-12-26) ---- */
-.server-address-card .addr-row { align-items: center; }
-.addr-row .addr-switch { margin-left: auto; padding-left: 12px; display: inline-flex; }
-.addr-row .addr-note,
-.addr-row .addr-sub { color: var(--muted); font-size: 11px; font-weight: 500; }
+.server-address-card .addr-row { align-items: center; gap: 10px; }
+.addr-row .addr-switch { display: inline-flex; flex: 0 0 auto; }
+.addr-switch-space { display: inline-flex; flex: 0 0 auto; width: 34px; height: 19px; }
 .addr-row code.addr-off { color: var(--muted); }
 
 .mini-toggle { position: relative; display: inline-flex; align-items: center; cursor: pointer; }
