@@ -3832,30 +3832,31 @@ button:disabled {
 .relay-official-sm:hover { transform: translateY(-1px); box-shadow: 0 9px 24px rgba(62, 232, 120, .4); }
 
 
-/* ---- Reachability checker ---- */
-.reach-list { display: flex; flex-direction: column; gap: 12px; margin-top: 10px; }
-.reach-group { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
-.reach-group-label {
-    padding: 8px 12px;
-    font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase;
-    color: var(--text); background: rgba(255, 255, 255, .02);
+/* ---- Relay page layout: checker beside status/manage ---- */
+#network-content > .relay-grid,
+#network-content > .relay-warning { grid-column: 1 / -1; }
+.relay-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.relay-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+@media (max-width: 900px) { .relay-grid { grid-template-columns: 1fr; } }
+
+/* ---- Reachability checker (table) ---- */
+.reach-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 4px; }
+.reach-table th {
+    text-align: left; padding: 6px 8px; color: var(--muted);
+    font-size: 9px; letter-spacing: .08em; text-transform: uppercase;
     border-bottom: 1px solid var(--border);
 }
-.reach-row {
-    display: grid;
-    grid-template-columns: 74px minmax(0, 1fr) auto 14px auto auto;
-    align-items: center; gap: 10px; padding: 8px 12px;
-    border-bottom: 1px solid var(--border);
+.reach-table td { padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.reach-table tr:last-child td { border-bottom: 0; }
+.reach-th-status { width: 1%; white-space: nowrap; }
+.reach-type {
+    display: inline-block; font-size: 9px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase;
+    padding: 3px 7px; border-radius: 999px; background: rgba(255, 255, 255, .05); color: var(--text-soft);
 }
-.reach-row:last-child { border-bottom: 0; }
-.reach-scope {
-    font-size: 9px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase;
-    padding: 3px 7px; border-radius: 999px; text-align: center;
-    background: rgba(255, 255, 255, .05); color: var(--text-soft);
-}
-.reach-scope.scope-relay { background: rgba(62, 232, 120, .14); color: var(--accent); }
-.reach-addr { font-size: 12px; color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.reach-open { font-size: 10px; color: var(--muted); white-space: nowrap; }
+.reach-type.type-relay { background: rgba(62, 232, 120, .14); color: var(--accent); }
+.reach-server { color: var(--text); white-space: nowrap; }
+.reach-status { display: flex; align-items: center; gap: 8px; justify-content: flex-end; white-space: nowrap; }
+.reach-addr { font-size: 12px; color: var(--accent); white-space: nowrap; }
 .reach-light { width: 11px; height: 11px; border-radius: 50%; background: #4a5350; flex: none; }
 .reach-light[data-state="checking"] { background: #f2c866; animation: reachpulse 1s infinite; }
 .reach-light[data-state="ok"] { background: #3ee878; box-shadow: 0 0 8px rgba(62, 232, 120, .8); }
@@ -3866,7 +3867,7 @@ button:disabled {
 .reach-issue-btn[hidden] { display: none; }
 
 /* Compact relay status grid */
-.relay-stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+.relay-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); gap: 10px; margin-top: 8px; }
 .relay-stat {
     display: flex; flex-direction: column; gap: 3px; min-width: 0;
     border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px;

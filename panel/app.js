@@ -3497,21 +3497,28 @@ function relayPageHtml(r, info, access) {
             'Copy the matching <code>hoststick-agent-*</code> binary there.</p></article>';
     }
 
-    const parts = [];
-    if (r.configured || r.connected) {
-        parts.push(reachabilityCardHtml(access, r));
+    // The security warning is always at the top of the page.
+    const warn = relayWarningHtml();
+
+    if (!r.configured) {
+        return warn + relaySetupCardHtml(r);
     }
-    if (r.configured && r.connected) {
-        parts.push(relayStatusCardHtml(r));
-    }
-    parts.push(r.configured ? relayManageCardHtml(r) : relaySetupCardHtml(r));
-    return parts.join("");
+
+    return warn +
+        '<div class="relay-grid">' +
+        '<div class="relay-col">' + reachabilityCardHtml(access, r) + '</div>' +
+        '<div class="relay-col">' +
+        relayStatusCardHtml(r) +
+        relayManageCardHtml(r) +
+        relayOfficialCtaHtml() +
+        '</div>' +
+        '</div>';
 }
 
 function scopeLabel(scope) {
-    if (scope === "relay") { return "RELAY"; }
+    if (scope === "relay") { return "Relay"; }
     if (scope === "lan") { return "LAN"; }
-    return "THIS DEVICE";
+    return "Local";
 }
 
 function relayStatusCardHtml(r) {
@@ -3520,7 +3527,7 @@ function relayStatusCardHtml(r) {
             (id ? ' id="' + id + '"' : '') + '>' + escapeHtml(value) + '</strong></div>';
     };
     const pill = r.connected ? 'CONNECTED' : (r.agent_running ? 'CONNECTING' : 'OFFLINE');
-    return '<article class="network-card network-card-wide">' +
+    return '<article class="network-card">' +
         '<div class="network-card-header"><div><span class="eyebrow">RELAY</span><h3>Status</h3></div>' +
         '<span class="status-pill ' + (r.connected ? '' : 'neutral') + '" id="relay-pill">' + pill + '</span></div>' +
         '<div class="relay-stat-grid">' +
@@ -3535,15 +3542,21 @@ function relayStatusCardHtml(r) {
 }
 
 function relayManageCardHtml(r) {
-    return '<article class="network-card network-card-wide">' +
+    return '<article class="network-card">' +
         '<div class="network-card-header"><div><span class="eyebrow">MANAGE</span><h3>Relay link</h3></div></div>' +
         '<div class="relay-actions">' +
         '<button class="secondary-button" type="button" data-relay-setup>Edit settings</button>' +
         '<button class="secondary-button" type="button" data-relay-log>View agent log</button>' +
         '<button class="danger-button" type="button" data-relay-disconnect>Disconnect</button>' +
         '</div>' +
-        relayWarningHtml() +
         '</article>';
+}
+
+function relayOfficialCtaHtml() {
+    return '<button class="relay-official-btn" type="button" data-relay-official>' +
+        '<span class="ro-title">Switch to official relay</span>' +
+        '<span class="ro-sub">Managed, nothing to run (coming soon)</span>' +
+        '</button>';
 }
 
 function relaySetupCardHtml(r) {
@@ -3560,53 +3573,36 @@ function relaySetupCardHtml(r) {
         '<span class="rc-title">Your own relay</span>' +
         '<span class="rc-sub">Self-hosted</span></button>' +
         '</div>' +
-        relayWarningHtml() +
         '</article>';
 }
 
 function reachabilityCardHtml(access, r) {
     const points = (access && access.points) || [];
     if (!points.length) {
-        return '<article class="network-card network-card-wide">' +
+        return '<article class="network-card">' +
             '<div class="network-card-header"><div><span class="eyebrow">ACCESS</span><h3>Reachability checker</h3></div></div>' +
             '<p class="muted">No access points to check yet.</p></article>';
     }
-    return '<article class="network-card network-card-wide">' +
+    return '<article class="network-card">' +
         '<div class="network-card-header"><div><span class="eyebrow">ACCESS</span><h3>Reachability checker</h3></div>' +
         '<button class="secondary-button sm" type="button" data-reach-all>Check all</button></div>' +
-        '<p class="muted">Every address this HostStick is reachable on. Press Check to test it from this machine.</p>' +
-        '<div class="reach-list" id="reach-list">' + reachGroupsHtml(points) + '</div>' +
-        '</article>';
-}
-
-function reachGroupsHtml(points) {
-    const order = [];
-    const groups = {};
-    points.forEach(function (p) {
-        const key = p.kind + ":" + p.label;
-        if (!groups[key]) { groups[key] = { label: p.label, rows: [] }; order.push(key); }
-        groups[key].rows.push(p);
-    });
-    return order.map(function (key) {
-        const g = groups[key];
-        return '<div class="reach-group">' +
-            '<div class="reach-group-label">' + escapeHtml(g.label) + '</div>' +
-            g.rows.map(reachRowHtml).join("") +
-            '</div>';
-    }).join("");
+        '<table class="reach-table"><thead><tr>' +
+        '<th>Type</th><th>Server</th><th>Address</th><th class="reach-th-status">Status</th>' +
+        '</tr></thead><tbody>' +
+        points.map(reachRowHtml).join("") +
+        '</tbody></table></article>';
 }
 
 function reachRowHtml(p) {
-    const openBadge = (p.scope === "relay" && p.open !== null && p.open !== undefined)
-        ? '<span class="reach-open">' + Number(p.open) + ' open</span>' : '';
-    return '<div class="reach-row" data-point="' + escapeHtml(p.id) + '">' +
-        '<span class="reach-scope scope-' + escapeHtml(p.scope) + '">' + scopeLabel(p.scope) + '</span>' +
-        '<code class="reach-addr">' + escapeHtml(p.address) + '</code>' +
-        openBadge +
-        '<span class="reach-light" data-state="idle" title="Not checked yet"></span>' +
+    return '<tr class="reach-row" data-point="' + escapeHtml(p.id) + '">' +
+        '<td><span class="reach-type type-' + escapeHtml(p.scope) + '">' + scopeLabel(p.scope) + '</span></td>' +
+        '<td class="reach-server">' + escapeHtml(p.label) + '</td>' +
+        '<td><code class="reach-addr">' + escapeHtml(p.address) + '</code></td>' +
+        '<td class="reach-status">' +
         '<button class="secondary-button sm" type="button" data-reach-check>Check</button>' +
+        '<span class="reach-light" data-state="idle" title="Not checked yet"></span>' +
         '<button class="secondary-button sm reach-issue-btn" type="button" data-reach-issue hidden>Identify issue</button>' +
-        '</div>';
+        '</td></tr>';
 }
 
 async function checkAccessPoint(btn) {
@@ -3635,7 +3631,7 @@ async function checkAccessPoint(btn) {
 }
 
 async function checkAllAccess() {
-    const buttons = Array.prototype.slice.call(document.querySelectorAll("#reach-list .reach-row [data-reach-check]"));
+    const buttons = Array.prototype.slice.call(document.querySelectorAll(".reach-table .reach-row [data-reach-check]"));
     for (let i = 0; i < buttons.length; i++) { await checkAccessPoint(buttons[i]); }
 }
 
@@ -3643,9 +3639,10 @@ function openReachIssue(row) {
     const id = row.getAttribute("data-point");
     const addrEl = row.querySelector(".reach-addr");
     const address = addrEl ? addrEl.textContent : "";
-    const groupEl = row.closest(".reach-group");
-    const labelEl = groupEl ? groupEl.querySelector(".reach-group-label") : null;
-    const label = labelEl ? labelEl.textContent : "";
+    const serverEl = row.querySelector(".reach-server");
+    const label = serverEl ? serverEl.textContent : "";
+    const typeEl = row.querySelector(".reach-type");
+    const type = typeEl ? typeEl.textContent : "";
 
     const existing = $("reach-issue-backdrop");
     if (existing) { existing.remove(); }
@@ -3653,7 +3650,7 @@ function openReachIssue(row) {
         '<div class="modal-backdrop" id="reach-issue-backdrop"><div class="modal reach-issue-modal">' +
         '<div class="modal-header"><div><span class="eyebrow">DIAGNOSIS</span><h2>Identify issue</h2></div>' +
         '<button class="icon-button" type="button" id="reach-issue-close" aria-label="Close">\u00d7</button></div>' +
-        '<p class="muted">' + escapeHtml(label ? (label + '  \u00b7  ' + address) : address) + '</p>' +
+        '<p class="muted">' + escapeHtml((label ? label + '  \u00b7  ' : "") + (type ? type + '  \u00b7  ' : "") + address) + '</p>' +
         '<div id="reach-issue-body" class="reach-issue-body">' +
         '<div class="reach-analysing"><span class="spinner"></span>Analysing\u2026</div>' +
         '</div></div></div>');
