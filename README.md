@@ -18,8 +18,8 @@ Nothing gets installed on the computer, and no admin rights are needed.
 - **Portable:** runs from a USB stick, external drive, or any folder — Windows,
   Linux or macOS.
 - **One web panel:** everything is managed at `http://127.0.0.1:64001`.
-- **Minecraft servers:** Vanilla, Paper, Fabric, Forge, NeoForge, Spigot,
-  Bukkit and Sponge, with the version list for each.
+- **Minecraft servers:** Vanilla, Paper, Purpur, Fabric, Forge, NeoForge,
+  Spigot, Bukkit and Sponge — each with its own version list.
 - **Per-server options:** memory, ports, world settings, server icon.
 - **Players:** whitelist, operators, and bans (players + IPs).
 - **Mods & plugins:** search and install straight from Modrinth.
@@ -31,13 +31,22 @@ Nothing gets installed on the computer, and no admin rights are needed.
 
 ## Requirements
 
-- **Python 3.9 or newer** (tested on 3.12).
-- **Java** to actually run Minecraft servers. Which Java depends on the
-  Minecraft version (Java 8, 17, 21 or 25) — HostStick picks the right one for
-  each version. Install the Java versions you need, or use a ready-to-run
-  HostStick release that bundles them.
-- A **USB stick or external drive** is optional but recommended — that's what
-  makes it portable.
+- **Python 3.9 or newer** — but you normally don't have to install it. A
+  ready-to-run HostStick keeps a **Python on the drive** (`runtime/python/`); a
+  computer that already has a system Python 3 works too; and a computer with
+  neither can fetch a private Python with the **`Setup Python`** launcher (needs
+  internet once). Tested on 3.11/3.12 — the bundled build ships **Python 3.12**.
+- **Java**, to actually run Minecraft servers. Which Java depends on the
+  Minecraft version — **Java 8, 17, 21 or 25** — and HostStick picks the right
+  one for each version automatically. Install the Java versions you need, or use
+  a ready-to-run build that bundles them (the drive's `runtime/java/`).
+- **A USB stick, external drive, or plain folder** to hold everything. A drive
+  makes it portable, but any folder works.
+- **No admin rights and no installer** on the computer you run it on.
+
+> Running servers and playing with friends **outside your own network** also
+> needs the separate, self-hosted **relay** — see
+> [HostStick-Relay](https://github.com/dancrafthero/HostStick-Relay).
 
 ---
 
@@ -47,7 +56,8 @@ There is **nothing to install** — HostStick is portable and runs from wherever
 it lives. To "install" it, you simply copy the folder onto your drive:
 
 1. Download this project: on GitHub click **Code → Download ZIP**, then unzip
-   it. (Or, if you use git: `git clone https://github.com/<you>/HostStick.git`.)
+   it. (Or, if you use git:
+   `git clone https://github.com/dancrafthero/HostStick.git`.)
 2. Plug in your USB stick or external drive.
 3. **Copy the whole `HostStick` folder onto the drive.**
    - **Windows:** open the drive in File Explorer and drag the folder in.
@@ -56,7 +66,13 @@ it lives. To "install" it, you simply copy the folder onto your drive:
      `cp -r HostStick /media/<you>/<DRIVE>/`.
 4. Done. You can now run HostStick from that drive on any computer.
 
-> Tip: keep the folder at the top level of the drive so it's easy to find.
+> Tips:
+> - Keep the folder at the **top level** of the drive so it's easy to find.
+> - For a drive that works on **every** OS out of the box, run
+>   `tools/fetch-python.sh --all` (Linux/macOS) once to bundle Python for
+>   Windows, Linux and macOS — the same idea as the bundled Java.
+> - Never unplug the drive while HostStick is **running**; use the launcher to
+>   stop it first so your worlds are saved.
 
 ---
 
@@ -67,10 +83,10 @@ Start HostStick, then open the panel in your browser at
 Wi-Fi can use `http://<this-computer-ip>:64001`.)
 
 Everything you double-click lives in **one folder — `LAUNCHERS/`** — one file
-per system ([`LAUNCHERS.md`](LAUNCHERS.md)):
+per system (full details: [`LAUNCHERS/README.md`](LAUNCHERS/README.md)):
 
 | System        | Launcher                                |
-|---------------|-----------------------------------------||
+|---------------|-----------------------------------------|
 | Windows       | `Start-Stop HostStick (Windows).bat`    |
 | Linux (x64)   | `Start-Stop HostStick (Linux x64)`      |
 | Linux (arm64) | `Start-Stop HostStick (Linux arm64)`    |
@@ -90,16 +106,16 @@ internet). Advanced commands (`status`, a custom port, `list`) are in `tools/`.
 The start files only open the panel — they do **not** open a browser for you,
 and you can close their window (HostStick keeps running).
 
-### Advanced (command line)
+### Start from the command line (optional)
 `hoststick.py` is the full command line — handy for running the panel on a
 different port, checking status, or reading logs:
 
 ```bash
-python3 hoststick.py start                # start the panel
-python3 hoststick.py start --with-servers # also start your servers
-python3 hoststick.py start --port 64002   # run the panel on another port
-python3 hoststick.py status               # is it running?
-python3 hoststick.py stop                 # save & stop servers, then the panel
+python3 hoststick.py start                 # start the panel
+python3 hoststick.py start --with-servers  # also start your servers
+python3 hoststick.py start --port 64002    # run the panel on another port
+python3 hoststick.py status                # is it running?
+python3 hoststick.py stop                  # save & stop servers, then the panel
 ```
 
 ---
@@ -117,8 +133,8 @@ Nothing is downloaded until you ask for it.
 
 ## Playing with friends
 
-- **Same Wi-Fi:** friends can join using your computer's address and the
-  server's port — no setup needed.
+- **Same Wi-Fi:** friends join using your computer's address and the server's
+  port — no setup needed.
 - **Anywhere else (outside your network):** HostStick uses a **relay** (similar
   to playit.gg). The relay server is **open source** — see the
   [HostStick-Relay](https://github.com/dancrafthero/HostStick-Relay) repo — and
@@ -133,21 +149,14 @@ Nothing is downloaded until you ask for it.
 |------|------------|
 | `api.py` | panel entry point |
 | `hoststick.py` | command-line entry point |
-| `LAUNCHERS/` | the three double-click launchers, one per OS ([`LAUNCHERS.md`](LAUNCHERS.md)) |
+| `LAUNCHERS/` | the double-click launchers, one per OS ([`LAUNCHERS/README.md`](LAUNCHERS/README.md)) |
 | `tools/` | extra launchers (Setup Python, Tasks) + helper scripts |
 | `panel/` | the web panel (HTML/CSS/JS) |
 | `core/` | server management, panel API, relay client |
 | `bin/` | the relay tunnel agent (client side) |
 | `config/` | default configuration |
+| `runtime/` | bundled Python, Java and the relay agent (not part of the code download) |
 | `servers/`, `data/`, `logs/`, `backups/` | created automatically at runtime |
-
----
-
-## Tests
-
-```bash
-python3 -m unittest discover -s core -p "test_*.py"
-```
 
 ---
 
