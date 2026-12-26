@@ -3594,9 +3594,13 @@ function reachabilityCardHtml(access, r) {
 }
 
 function reachRowHtml(p) {
+    const full = String(p.label || "");
+    // Keep the Server column narrow: names longer than 12 characters are
+    // truncated with an ellipsis (the full name stays in the tooltip).
+    const shown = full.length > 12 ? full.slice(0, 12) + "\u2026" : full;
     return '<tr class="reach-row" data-point="' + escapeHtml(p.id) + '">' +
         '<td><span class="reach-type type-' + escapeHtml(p.scope) + '">' + scopeLabel(p.scope) + '</span></td>' +
-        '<td class="reach-server">' + escapeHtml(p.label) + '</td>' +
+        '<td class="reach-server" title="' + escapeHtml(full) + '">' + escapeHtml(shown) + '</td>' +
         '<td><code class="reach-addr">' + escapeHtml(p.address) + '</code></td>' +
         '<td class="reach-status">' +
         '<button class="secondary-button sm reach-issue-btn" type="button" data-reach-issue hidden>Identify issue</button>' +
@@ -9347,6 +9351,13 @@ async function maybeShowWelcome() {
     }
 
     if (forced === "1") { showWelcome(true); return; }
+
+    // The intro tour is a desktop walkthrough (spotlight + sidebar). Never
+    // auto-open it on the mobile layout. It can still be replayed on purpose
+    // via the Ctrl+Alt+Shift+T shortcut or ?tour=1.
+    try {
+        if (window.matchMedia("(max-width: 900px)").matches) { return; }
+    } catch (error) { /* ignore */ }
 
     if (await tourSeen()) { return; }
 
