@@ -7,6 +7,8 @@ import secrets
 import threading
 import time
 
+from collections import deque
+
 from http.server import (
     BaseHTTPRequestHandler,
     ThreadingHTTPServer,
@@ -76,6 +78,15 @@ except ImportError:
 
 
 API_VERSION = "1"
+
+# Remote-login brute-force protection. Internet traffic reaches the gated
+# remote listener from the tunnel agent over loopback, so per-client-IP limits
+# are useless there (every remote request looks like 127.0.0.1); throttle
+# globally with a sliding failure window plus an exponentially growing lockout.
+LOGIN_FAIL_WINDOW = 60.0        # seconds; older failures are forgotten
+LOGIN_MAX_ATTEMPTS = 5          # failures allowed inside the window
+LOGIN_LOCK_BASE = 30.0          # first lockout, in seconds
+LOGIN_LOCK_MAX = 900.0          # lockout ceiling, in seconds
 
 # Content-Security-Policy for every panel page. Inline script/style stay
 # allowed (the panel and the two standalone pages use them), but external
@@ -263,6 +274,12 @@ class HostStickAPI:
         self.panel_auth = PanelAuth()
         self.remote_http_server = None
 
+        # Remote-login throttle (guards /api/remote/login against brute force).
+        self._login_lock = threading.Lock()
+        self._login_failures = deque()
+        self._login_lock_until = 0.0
+        self._login_backoff = 0.0
+
         # SteamCMD install/update jobs (downloaded game servers).
         self.installs = InstallManager()
 
@@ -421,6 +438,45 @@ class HostStickAPI:
             "has_password": self.panel_auth.has_password(),
             "authenticated": bool(self.panel_auth.verify_token(token)),
         }
+
+    # ---------------------------------------------------------
+    # Remote-login brute-force throttle
+    # ---------------------------------------------------------
+
+    def login_throttle_seconds(self):
+        """Seconds to wait before another login attempt, or 0 if allowed.
+
+        A sliding window of recent failures plus an exponentially growing
+        lockout. Called before the PBKDF2 check so a throttled caller is
+        refused cheaply.
+        """
+        now = time.time()
+        with self._login_lock:
+            if now < self._login_lock_until:
+                return self._login_lock_until - now
+            cutoff = now - LOGIN_FAIL_WINDOW
+            while self._login_failures and self._login_failures[0] < cutoff:
+                self._login_failures.popleft()
+            if len(self._login_failures) >= LOGIN_MAX_ATTEMPTS:
+                self._login_backoff = (
+                    LOGIN_LOCK_BASE
+                    if self._login_backoff <= 0
+                    else min(self._login_backoff * 2, LOGIN_LOCK_MAX)
+                )
+                self._login_lock_until = now + self._login_backoff
+                self._login_failures.clear()
+                return self._login_backoff
+        return 0.0
+
+    def note_login_failure(self):
+        with self._login_lock:
+            self._login_failures.append(time.time())
+
+    def note_login_success(self):
+        with self._login_lock:
+            self._login_failures.clear()
+            self._login_backoff = 0.0
+            self._login_lock_until = 0.0
 
     # ---------------------------------------------------------
     # Billing / official relay licensing
@@ -1694,7 +1750,7 @@ class HostStickAPI:
             # Response helpers
             # -------------------------------------------------
 
-            def send_json(self, data, status=200):
+            def send_json(self, data, status=200, extra_headers=None):
 
                 body = json.dumps(
                     api._json_safe(data),
@@ -1737,6 +1793,9 @@ class HostStickAPI:
                     "Cache-Control",
                     "no-store",
                 )
+
+                for name, value in (extra_headers or {}).items():
+                    self.send_header(str(name), str(value))
 
                 self.end_headers()
 
@@ -2479,8 +2538,25 @@ class HostStickAPI:
 
                     # Remote panel login/logout are reachable before auth.
                     if path == "/api/remote/login":
+                        wait = api.login_throttle_seconds()
+                        if wait > 0:
+                            retry = int(wait) + 1
+                            self.send_json(
+                                {
+                                    "success": False,
+                                    "error": (
+                                        "Too many failed attempts. "
+                                        "Try again in %d second%s."
+                                        % (retry, "" if retry == 1 else "s")
+                                    ),
+                                },
+                                status=429,
+                                extra_headers={"Retry-After": str(retry)},
+                            )
+                            return
                         login_data = self.read_json()
                         if api.panel_auth.verify(str(login_data.get("password", ""))):
+                            api.note_login_success()
                             token = api.panel_auth.mint_token()
                             # Also set a cookie: <img> requests (server icons)
                             # cannot carry the X-HostStick-Token header, so the
@@ -2493,6 +2569,7 @@ class HostStickAPI:
                                 ),
                             )
                         else:
+                            api.note_login_failure()
                             self.send_json(
                                 {"success": False, "error": "Incorrect password."},
                                 status=401,
