@@ -3478,7 +3478,8 @@ function relayPageHtml(r, info) {
             'Copy the matching <code>hoststick-agent-*</code> binary there.</p></article>';
     }
 
-    const header = '<div class="relay-status-row">' +
+    // The status box only appears once a relay is set up AND online.
+    const header = !(r.configured && r.connected) ? '' : '<div class="relay-status-row">' +
         '<article class="network-card"><div class="network-card-header"><div><span class="eyebrow">REMOTE ACCESS</span>' +
         '<h3>Relay</h3></div><span class="status-pill ' + (r.connected ? '' : 'neutral') + '" id="relay-pill">' +
         (r.connected ? 'CONNECTED' : (r.agent_running ? 'CONNECTING' : 'OFFLINE')) + '</span></div>' +
@@ -3499,12 +3500,11 @@ function relayPageHtml(r, info) {
             '<div class="relay-choice">' +
             '<button class="relay-choice-btn is-official" type="button" data-relay-official>' +
             '<span class="rc-title">Official relay</span>' +
-            '<span class="rc-sub">Managed \u2014 nothing to run</span></button>' +
+            '<span class="rc-sub">(coming soon)</span></button>' +
             '<button class="relay-choice-btn is-self" type="button" data-relay-setup>' +
             '<span class="rc-title">Your own relay</span>' +
-            '<span class="rc-sub">Self-hosted \u2014 free</span></button>' +
+            '<span class="rc-sub">Self-hosted</span></button>' +
             '</div>' +
-            relayOfficialNoteHtml(r) +
             relayWarningHtml() +
             '</article>' + relayLocalCardHtml(info);
     }
@@ -3527,13 +3527,6 @@ function relayPageHtml(r, info) {
             '<button class="relay-official-sm" type="button" data-relay-official>Switch to official relay \u2192</button>') +
         relayWarningHtml() +
         '</article>' + relayLocalCardHtml(info);
-}
-
-function relayOfficialNoteHtml(r) {
-    if (r.dev_unlock) {
-        return '<p class="muted">Official relay: unlocked with a developer code (for testing).</p>';
-    }
-    return '<p class="muted">The official relay needs a licence \u2014 payments are not wired up yet. Ask the operator for a developer code to test it.</p>';
 }
 
 function relayTunnelsCardHtml(r) {
