@@ -498,9 +498,23 @@ class HostStickAPI:
                 reasons.append(
                     "It is not running locally (127.0.0.1:%d refused), so it cannot be reached on the LAN." % port)
             else:
-                reasons.append(
-                    "It is running but bound to localhost only, so the LAN address is closed. "
-                    "Turn the LOCAL (LAN) switch on for this %s." % ("server" if kind == "server" else "panel"))
+                secure = None
+                if kind == "server":
+                    try:
+                        for server in self.controller.list_servers():
+                            if server.get("name") == server_name:
+                                secure = bool(server.get("secure_access"))
+                                break
+                    except Exception:
+                        pass
+                if secure is False:
+                    reasons.append(
+                        "The server is running but bound to 127.0.0.1 (its server-ip is localhost), so it is not "
+                        "listening on the LAN. Restart the server to re-apply LAN access.")
+                else:
+                    reasons.append(
+                        "It is running but bound to localhost only, so the LAN address is closed. "
+                        "Turn the LOCAL (LAN) switch on for this %s." % ("server" if kind == "server" else "panel"))
         elif scope == "relay":
             if not relay.get("agent_running"):
                 reasons.append("The relay tunnel agent is not running on this machine.")

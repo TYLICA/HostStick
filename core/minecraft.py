@@ -1229,8 +1229,11 @@ class MinecraftManager:
             ),
         })
 
-        if ip:
-            properties["server-ip"] = str(ip)
+        # Bind to the given IP (localhost for a "secure" server) or to all
+        # interfaces (empty) for LAN access. Always write it, so turning LAN
+        # access ON clears a leftover 127.0.0.1 that would otherwise keep the
+        # server on loopback even with LAN enabled.
+        properties["server-ip"] = str(ip) if ip else ""
 
         if extra_properties:
             properties.update({

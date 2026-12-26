@@ -3599,9 +3599,9 @@ function reachRowHtml(p) {
         '<td class="reach-server">' + escapeHtml(p.label) + '</td>' +
         '<td><code class="reach-addr">' + escapeHtml(p.address) + '</code></td>' +
         '<td class="reach-status">' +
+        '<button class="secondary-button sm reach-issue-btn" type="button" data-reach-issue hidden>Identify issue</button>' +
         '<button class="secondary-button sm" type="button" data-reach-check>Check</button>' +
         '<span class="reach-light" data-state="idle" title="Not checked yet"></span>' +
-        '<button class="secondary-button sm reach-issue-btn" type="button" data-reach-issue hidden>Identify issue</button>' +
         '</td></tr>';
 }
 
