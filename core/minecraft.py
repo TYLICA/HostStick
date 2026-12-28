@@ -1253,8 +1253,10 @@ class MinecraftManager:
 
         if not eula_file.exists():
 
+            # Accept the Minecraft EULA automatically for new servers, so a
+            # freshly created server can start without a manual edit.
             eula_file.write_text(
-                "eula=false\n",
+                "eula=true\n",
                 encoding="utf-8"
             )
 
