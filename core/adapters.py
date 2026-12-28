@@ -3,6 +3,7 @@
 import os
 import re
 import shutil
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -40,6 +41,30 @@ class LaunchConfiguration:
 _placeholder = re.compile(r"\{([A-Za-z0-9_.]+)\}")
 
 _FALSEY = (None, "", False, "false", "False", "0", 0)
+
+
+def system_java_major(java_path):
+    """Major version of a java executable, or None if it can't be read."""
+    try:
+        proc = subprocess.run(
+            [str(java_path), "-version"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except Exception:
+        return None
+
+    text = (proc.stderr or "") + (proc.stdout or "")
+    match = re.search(r'version "(\d+)(?:\.(\d+))?', text)
+    if not match:
+        return None
+
+    major = int(match.group(1))
+    # Java 8 and earlier report "1.8.0_..." — the real major is the second part.
+    if major == 1 and match.group(2):
+        return int(match.group(2))
+    return major
 
 
 def _included(value):
@@ -285,9 +310,22 @@ class MinecraftAdapter(ServerAdapter):
             )
         except FileNotFoundError:
             found = shutil.which("java")
-            if found:
-                return Path(found)
-            raise
+            if not found:
+                raise
+            # A system Java that is too old would otherwise fail later with a
+            # cryptic UnsupportedClassVersionError at launch, so reject it up
+            # front and say exactly what to install.
+            required = self.minecraft.required_java(version)
+            major = system_java_major(found)
+            if major is not None and major < required:
+                raise RuntimeError(
+                    f"Minecraft {version} needs Java {required}, but the Java "
+                    f"on this computer is Java {major}, and no bundled Java "
+                    f"{required} was found. Add Java {required} with "
+                    f"'tools/fetch-java' (or install Java {required} on this "
+                    f"computer), then start the server again."
+                )
+            return Path(found)
 
     def validate(self):
 
