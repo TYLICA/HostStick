@@ -24,6 +24,9 @@ const state = {
 
     currentServer: null,
     currentServerTab: "overview",
+    publicAddress: null,
+    publicAddressFetchedAt: 0,
+    publicAddressLoading: false,
     modsSupport: {},
     modsSupportRequests: new Set(),
 
@@ -803,6 +806,10 @@ async function loadSystem() {
 
         renderSystem();
         renderResources();
+        const openServer = parseRoute().server;
+        const openGame = openServer && findServer(openServer);
+        if (openGame && isMinecraft(openGame)) { loadPublicAddress(); }
+
 
         // Rebuild the Relay page once when system data first arrives, and
         // on navigation — but NOT on every refresh.
@@ -1787,6 +1794,8 @@ function renderServerDetail(
         name,
         tab: activeTab
     };
+
+    if (isMinecraft(server)) { loadPublicAddress(); }
 
     if (preservedTab) {
 
@@ -3722,6 +3731,56 @@ function refreshAddressCard(server) {
     if (card) { card.outerHTML = serverAddressCardHtml(server); }
 }
 
+async function loadPublicAddress() {
+    if (state.publicAddressLoading) { return; }
+    const ttl = state.publicAddress && state.publicAddress.status === "ok" ? 300000 : 30000;
+    if (state.publicAddress && Date.now() - state.publicAddressFetchedAt < ttl) { return; }
+    state.publicAddressLoading = true;
+    try {
+        state.publicAddress = await apiGet("/api/public-address");
+    } catch (error) {
+        state.publicAddress = {status: "unavailable", ipv4: null};
+    } finally {
+        state.publicAddressFetchedAt = Date.now();
+        state.publicAddressLoading = false;
+        const name = parseRoute().server;
+        const current = name && findServer(name);
+        if (current && isMinecraft(current)) {
+            const row = document.getElementById("public-address-row");
+            const hint = document.getElementById("public-address-hint");
+            if (row) {
+                if (hint) { hint.remove(); }
+                row.outerHTML = publicAddressRowHtml(current);
+            }
+        }
+    }
+}
+
+function publicAddressRowHtml(server) {
+    if (!isMinecraft(server)) { return ""; }
+    const result = state.publicAddress;
+    const port = Number(server.port);
+    let value;
+    let hint = "";
+    if (!result) {
+        value = '<em class="muted">Detecting public IPv4…</em>';
+    } else if (result.status === "local_only") {
+        value = '<em class="muted">Open the panel on the host computer to see this address.</em>';
+    } else if (result.status !== "ok" || !result.ipv4 || !Number.isInteger(port) || port < 1 || port > 65535) {
+        value = '<em class="muted">Public address unavailable</em>';
+        hint = 'Check your internet connection. HostStick retries automatically.';
+    } else {
+        value = '<code class="addr-off">' + escapeHtml(result.ipv4 + ":" + port) + '</code>';
+        hint = server.secure_access
+            ? 'Local (LAN) is OFF. Enable it and restart before using direct internet access.'
+            : 'For friends outside your network: forward TCP ' + port + ' to ' + localLanAddress(server) + ' and allow it in the firewall.';
+        hint += ' External reachability is not verified; CGNAT, VPN or proxy can prevent access. Never forward the admin panel port.';
+    }
+    return '<div class="addr-row" id="public-address-row"><span class="addr-switch-space"></span>' +
+        '<span class="addr-label">PUBLIC IP</span>' + value + '</div>' +
+        (hint ? '<div class="muted" id="public-address-hint" style="font-size:12px;line-height:1.45;padding-left:44px;">' + escapeHtml(hint) + '</div>' : '');
+}
+
 function serverAddressCardHtml(server) {
     const relay = state.relay || {};
     const relayAvailable = !!(relay.configured || relay.connected);
@@ -3749,6 +3808,7 @@ function serverAddressCardHtml(server) {
         '<div class="addr-row"><span class="addr-switch">' + accessToggleHtml("local", localOn, false) + '</span>' +
         '<span class="addr-label">LOCAL (LAN)</span>' +
         '<code' + (localOn ? "" : ' class="addr-off"') + '>' + escapeHtml(localAddr) + '</code></div>' +
+        publicAddressRowHtml(server) +
         '<div class="addr-row"><span class="addr-switch">' + accessToggleHtml("relay", relayOn, !relayAvailable) + '</span>' +
         '<span class="addr-label">RELAY</span>' +
         relayValue + '</div>' +
