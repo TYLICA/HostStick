@@ -3184,7 +3184,7 @@ async function loadCreateVersionOptions() {
    CREATE SERVER
    ============================================================ */
 
-function openCreateModal() {
+async function openCreateModal() {
 
     const modal = $("create-modal");
 
@@ -3197,7 +3197,8 @@ function openCreateModal() {
 
     resetCreateWorld();
 
-    prepareCreateDialog();
+    await prepareCreateDialog();
+    await chooseDefaultCreateSoftware();
 
     loadCreateVersionOptions();
 
@@ -3267,6 +3268,8 @@ async function createServer(
             "Server name is required."
         );
 
+        notifyCreateError("#create-name");
+
         return;
     }
 
@@ -3278,6 +3281,8 @@ async function createServer(
         showCreateError(
             "Choose an installed Minecraft version."
         );
+
+        notifyCreateError("#create-software");
 
         return;
     }
@@ -3374,6 +3379,10 @@ async function createServer(
             error.message
         );
 
+        notifyCreateError(
+            createErrorField(error.message)
+        );
+
     } finally {
 
         submit.disabled =
@@ -3401,6 +3410,76 @@ function showCreateError(
 }
 
 
+// Map a create error to the create-dialog step that caused it, so the tour can
+// jump back to the field that needs fixing.
+function createErrorField(message) {
+    const text = String(message || "").toLowerCase();
+
+    if (text.includes("already exists") || text.includes("name")) {
+        return "#create-name";
+    }
+
+    if (
+        text.includes("version")
+        || text.includes("software")
+        || text.includes("installed")
+    ) {
+        return "#create-software";
+    }
+
+    return null;
+}
+
+function notifyCreateError(field) {
+    document.dispatchEvent(
+        new CustomEvent("hoststick:create-error", {
+            detail: { field: field || null }
+        })
+    );
+}
+
+
+// The first server software that already has an installed version, or null.
+// Used to default the create dialog and to gate the install tour step.
+async function firstInstalledSoftware() {
+    const softwares = [
+        "vanilla", "paper", "purpur", "fabric", "spigot",
+        "bukkit", "forge", "neoforge", "sponge"
+    ];
+
+    for (const software of softwares) {
+        try {
+            const endpoint = software === "vanilla"
+                ? "/api/minecraft/versions"
+                : "/api/minecraft/software/versions?software=" +
+                    encodeURIComponent(software);
+
+            const result = await apiGet(endpoint);
+            const list = Array.isArray(result) ? result : [];
+
+            if (list.some(function (item) {
+                return item.installed || item.is_installed;
+            })) {
+                return software;
+            }
+        } catch (error) {
+            // Software unavailable: try the next one.
+        }
+    }
+
+    return null;
+}
+
+// Default the create dialog's software to one the user already installed.
+async function chooseDefaultCreateSoftware() {
+    const select = $("create-software");
+    if (!select) { return; }
+
+    const software = await firstInstalledSoftware();
+    if (software) { select.value = software; }
+}
+
+
 /* ============================================================
    CREATE SERVER — world folder import
    The user can point at a copy of an existing world folder; its
@@ -3420,7 +3499,37 @@ function resetCreateWorld() {
     const clear = $("create-world-clear");
     if (clear) { clear.hidden = true; }
 
+    const summary = $("create-world-summary");
+    if (summary) { summary.classList.add("hidden"); }
+
+    const row = $("create-world-row");
+    if (row) { row.classList.remove("hidden"); }
+
+    setCreateWorldProgress(null);
+
     setCreateWorldFieldsEnabled(true);
+}
+
+// Inline progress for the world upload. percent null hides the bar.
+function setCreateWorldProgress(percent, text) {
+    const bar = $("create-world-progress");
+    const fill = $("create-world-progress-fill");
+    const label = $("create-world-progress-text");
+
+    if (!bar || !fill || !label) { return; }
+
+    if (percent === null) {
+        bar.classList.add("hidden");
+        label.hidden = true;
+        label.textContent = "";
+        fill.style.width = "0%";
+        return;
+    }
+
+    bar.classList.remove("hidden");
+    label.hidden = false;
+    fill.style.width = Math.max(0, Math.min(100, percent)) + "%";
+    label.textContent = text || ("Uploading " + percent + "%");
 }
 
 function setCreateWorldFieldsEnabled(enabled) {
@@ -3476,12 +3585,23 @@ function handleCreateWorldFiles(fileList) {
 
     const nameEl = $("create-world-name");
     if (nameEl) {
-        nameEl.textContent = (base || "world") + ": " + entries.length + " file(s)";
+        nameEl.textContent = (base || "world") + " (" + entries.length + " files)";
     }
+
+    const pathEl = $("create-world-path");
+    if (pathEl) { pathEl.textContent = base || "world"; }
+
+    const summary = $("create-world-summary");
+    if (summary) { summary.classList.remove("hidden"); }
+
+    // Replace the seed / world-type row with the imported world's path.
+    const row = $("create-world-row");
+    if (row) { row.classList.add("hidden"); }
 
     const clear = $("create-world-clear");
     if (clear) { clear.hidden = false; }
 
+    setCreateWorldProgress(null);
     setCreateWorldFieldsEnabled(false);
 }
 
@@ -3494,6 +3614,8 @@ async function uploadCreateWorld(name) {
     let done = 0;
     const queue = world.entries.slice();
 
+    setCreateWorldProgress(0, "Uploading world: 0 / " + total + " files");
+
     async function worker() {
         while (queue.length) {
             const item = queue.shift();
@@ -3505,11 +3627,17 @@ async function uploadCreateWorld(name) {
             await apiUpload(url, item.file);
 
             done += 1;
+            const percent = Math.round((done / total) * 100);
+
+            setCreateWorldProgress(
+                percent,
+                "Uploading world: " + done + " / " + total + " files"
+            );
             setInstallStatus(
                 "Importing world: " + done + " / " + total + " files",
                 false,
                 null,
-                Math.round((done / total) * 100)
+                percent
             );
         }
     }
@@ -3518,6 +3646,8 @@ async function uploadCreateWorld(name) {
     for (let index = 0; index < 3; index += 1) { workers.push(worker()); }
 
     await Promise.all(workers);
+
+    setCreateWorldProgress(100, "World uploaded.");
 }
 
 
@@ -7145,6 +7275,7 @@ function cfgFieldHtml(field) {
     const label = escapeHtml(field.label);
     const desc = field.description ? '<small>' + escapeHtml(field.description) + '</small>' : "";
     const orig = escapeHtml(String(field.value));
+    const wideClass = field.wide ? " cfg-wide" : "";
 
     if (field.type === "bool") {
         return '<label class="form-check cfg-check"><input type="checkbox" data-setting-key="' + key +
@@ -7159,13 +7290,13 @@ function cfgFieldHtml(field) {
             return '<option value="' + escapeHtml(choice) + '"' + (choice === field.value ? " selected" : "") +
                 '>' + escapeHtml(label) + '</option>';
         }).join("");
-        return '<label class="form-field"><span>' + label + '</span><select data-setting-key="' + key +
+        return '<label class="form-field' + wideClass + '"><span>' + label + '</span><select data-setting-key="' + key +
             '" data-orig="' + orig + '">' + options + '</select>' + desc + '</label>';
     }
 
     if (field.type === "int") {
         const unit = field.unit ? " (" + escapeHtml(field.unit) + ")" : "";
-        return '<label class="form-field"><span>' + label + unit + '</span><input type="number" data-setting-key="' + key +
+        return '<label class="form-field' + wideClass + '"><span>' + label + unit + '</span><input type="number" data-setting-key="' + key +
             '" data-orig="' + orig + '" value="' + orig + '" min="' + field.min + '" max="' + field.max + '">' + desc + '</label>';
     }
 
@@ -7175,14 +7306,14 @@ function cfgFieldHtml(field) {
 
     if (field.key === "seed") {
         // Hidden by default; the button reveals it on demand.
-        return '<label class="form-field"><span>' + label + '</span>' +
+        return '<label class="form-field' + wideClass + '"><span>' + label + '</span>' +
             '<span class="seed-field"><input type="password" data-pw-toggle="1" maxlength="200" data-setting-key="' + key +
             '" data-orig="' + orig + '" value="' + orig + '" autocomplete="off">' +
             '<button type="button" class="seed-toggle" data-seed-toggle>Show</button></span>' +
             desc + genNote + '</label>';
     }
 
-    return '<label class="form-field"><span>' + label + '</span><input type="text" maxlength="200" data-setting-key="' + key +
+    return '<label class="form-field' + wideClass + '"><span>' + label + '</span><input type="text" maxlength="200" data-setting-key="' + key +
         '" data-orig="' + orig + '" value="' + orig + '">' + desc + genNote + '</label>';
 }
 
@@ -7214,15 +7345,24 @@ function settingsSectionsHtml(fields) {
     });
 
     return groups.map(function (group) {
-        const sectionFields = byGroup[group].slice().sort(function (a, b) {
-            return (a.type === "bool" ? 1 : 0) - (b.type === "bool" ? 1 : 0);
-        });
+        const sectionFields = byGroup[group];
+        // Text inputs and dropdowns go on their own line, checkboxes on the
+        // next, so the two kinds never share a row and look uneven.
+        const inputs = sectionFields.filter(function (field) { return field.type !== "bool"; });
+        const checks = sectionFields.filter(function (field) { return field.type === "bool"; });
         const groupId = "cfg-sec-" + String(group).toLowerCase()
             .replace(/[^a-z0-9]+/g, "-")
             .replace(/^-+|-+$/g, "");
 
-        return '<div class="cfg-section" id="' + groupId + '"><h4>' + escapeHtml(group) + '</h4><div class="cfg-grid">' +
-            sectionFields.map(cfgFieldHtml).join("") + '</div></div>';
+        let body = "";
+        if (inputs.length) {
+            body += '<div class="cfg-grid">' + inputs.map(cfgFieldHtml).join("") + '</div>';
+        }
+        if (checks.length) {
+            body += '<div class="cfg-grid cfg-grid-checks">' + checks.map(cfgFieldHtml).join("") + '</div>';
+        }
+
+        return '<div class="cfg-section" id="' + groupId + '"><h4>' + escapeHtml(group) + '</h4>' + body + '</div>';
     }).join("");
 }
 
@@ -7498,8 +7638,6 @@ function pmRender(data) {
             : 'The server is stopped, so changes are written straight to its files' +
               (data.online_mode ? ' (adding a new name needs this computer to be online to look up the player).' : '.')) +
         '</p>' +
-        '<label class="form-check cfg-check"><input type="checkbox" data-pm-wl' + (data.whitelist_enabled ? " checked" : "") +
-        '><span><strong>Whitelist enabled</strong><small>Only players on the whitelist can join.</small></span></label>' +
         '</div>';
 
     html += '<datalist id="pm-known">' + data.known.map(function (p) {
@@ -7566,12 +7704,6 @@ document.addEventListener("submit", async function (event) {
     const payload = {};
     new FormData(form).forEach(function (value, key) { payload[key] = value; });
     if (await pmAct(form.dataset.pmAction, payload)) { form.reset(); }
-});
-
-document.addEventListener("change", function (event) {
-    if (event.target.matches("[data-pm-wl]")) {
-        pmAct("whitelist_enabled", { enabled: event.target.checked });
-    }
 });
 
 /* ---------- Backups page: real storage devices ---------- */
@@ -9350,6 +9482,7 @@ const TOUR_STEPS = [
         text: "Pick a release and press Install. The button turns dark green and the progress bar appears at the bottom.",
         advance: "click",
         skippable: true,
+        requiresInstall: true,
         route: "/minecraft"
     },
     {
@@ -9369,7 +9502,14 @@ const TOUR_STEPS = [
     {
         selector: "#create-name",
         title: "Name your server",
-        text: "Name your server — this is what you and your friends will see.",
+        text: "Name your server. This is what you and your friends will see.",
+        advance: "next",
+        route: "/servers"
+    },
+    {
+        selector: "#create-software",
+        title: "Software and version",
+        text: "Pick your server software and the Minecraft version to run it on. HostStick defaults to one you already installed.",
         advance: "next",
         route: "/servers"
     },
@@ -9383,9 +9523,8 @@ const TOUR_STEPS = [
     {
         selector: "#create-submit",
         title: "Build it",
-        text: "Press Create Server. The tour carries on once your server is created.",
+        text: "Press Create Server. If something is missing the tour jumps back to fix it. It carries on once your server is created.",
         advance: "created",
-        skippable: true,
         route: "/servers"
     },
     {
@@ -9481,6 +9620,10 @@ const TOUR_STEPS = [
 
 const tour = { index: 0, active: false, token: 0, guard: null };
 
+// null = unknown, true/false once we have checked whether any server software
+// is installed (used to gate the install step's "Skip step").
+let tourSoftwareInstalled = null;
+
 // ← Back appears on every step except these three, where rewinding confuses
 // the flow rather than helping:
 //   step 1  the very first step (there is nothing behind it),
@@ -9488,7 +9631,7 @@ const tour = { index: 0, active: false, token: 0, guard: null };
 //           Server button behind the dialog),
 //   step 9  the moment the server is created (Back would re-open a dialog that
 //           has already closed and highlight controls that are no longer there).
-const TOUR_NO_BACK = new Set([0, 5, 8]);
+const TOUR_NO_BACK = new Set([0, 5, 9]);
 
 // Paints the tooltip for a step. `element` is the step's target once it is on
 // screen (it decides between Next / Skip step / neither); pass null while the
@@ -9517,7 +9660,13 @@ function updateTourTooltip(step, element) {
     }
 
     if (skipStep) {
-        skipStep.style.display = (forcedClick && step.skippable) ? "" : "none";
+        let skippable = step.skippable;
+        // Do not offer to skip the install step when nothing is installed yet,
+        // or the user would have no server software at all.
+        if (step.requiresInstall && tourSoftwareInstalled === false) {
+            skippable = false;
+        }
+        skipStep.style.display = (forcedClick && skippable) ? "" : "none";
     }
 
     // The Back button needs BOTH controls: .secondary-button sets
@@ -9862,6 +10011,14 @@ function startTour() {
     tour.token = 0;
     tour.active = true;
 
+    // Find out whether any software is installed, so the install step knows
+    // whether skipping it is allowed.
+    tourSoftwareInstalled = null;
+    firstInstalledSoftware().then(function (software) {
+        tourSoftwareInstalled = Boolean(software);
+        if (tour.active) { renderTourStep(); }
+    });
+
     showWelcome(false);
     markTourSeen();
 
@@ -9953,6 +10110,25 @@ document.addEventListener("hoststick:server-created", function () {
         tour.index++;
         renderTourStep();
     }
+});
+
+/* If creating the server fails (a bad name, or software/version not chosen),
+   jump the tour back to the step that needs fixing instead of leaving the user
+   stuck on the Build step. */
+document.addEventListener("hoststick:create-error", function (event) {
+    if (!tour.active) { return; }
+
+    const field = event.detail && event.detail.field;
+    if (!field) { return; }
+
+    const index = TOUR_STEPS.findIndex(function (step) {
+        return step.selector === field;
+    });
+
+    if (index === -1) { return; }
+
+    tour.index = index;
+    renderTourStep();
 });
 
 /* ---- developer replay: Ctrl+Alt+Shift+T, or ?tour=1 / ?tour=reset ---- */
