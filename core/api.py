@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 
 import json
+import http.client
+import ipaddress
+from urllib.request import urlopen
 import mimetypes
 import os
 import secrets
@@ -236,9 +239,50 @@ def write_panel_prefs(updates):
     return prefs
 
 
+class PublicIPv4Cache:
+    """Discover the host's public IPv4, not the browser's; never probe ports.
+
+    The lookup is only requested by the local panel's Java server page.
+    Cache in memory, use a fixed HTTPS endpoint, and don't persist the IP.
+    """
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._value = None
+        self._expires = 0.0
+
+    @staticmethod
+    def _lookup():
+        with urlopen("https://api.ipify.org", timeout=4) as response:
+            if response.status != 200:
+                raise ValueError("IP lookup unavailable")
+            raw = response.read(64).decode("ascii").strip()
+        address = ipaddress.IPv4Address(raw)
+        if not address.is_global or address.is_multicast:
+            raise ValueError("Not a public IPv4 address")
+        return str(address)
+
+    def get(self):
+        with self._lock:
+            now = time.monotonic()
+            if self._value is not None and now < self._expires:
+                return dict(self._value)
+            try:
+                address = self._lookup()
+                self._value = {"status": "ok", "ipv4": address,
+                               "reachability_verified": False}
+                ttl = 300
+            except (OSError, ValueError, UnicodeError, http.client.HTTPException):
+                self._value = {"status": "unavailable", "ipv4": None,
+                               "reachability_verified": False}
+                ttl = 30
+            self._expires = time.monotonic() + ttl
+            return dict(self._value)
+
+
 class HostStickAPI:
 
     def __init__(self):
+        self.public_ipv4 = PublicIPv4Cache()
         self.assetto = AssettoManager()
         self.cloud_backups = CloudBackupManager()
         self.bedrock = BedrockManager(cloud=self.cloud_backups)
@@ -2480,6 +2524,17 @@ class HostStickAPI:
 
                     if path == "/api/relay/log":
                         self.send_json(api.relay_log())
+                        return
+
+                    if path == "/api/public-address":
+                        # Only the host computer sees its direct address. A
+                        # relay is intended to keep that address private, and
+                        # the LAN admin panel has no password gate.
+                        if remote or self.client_address[0] not in ("127.0.0.1", "::1"):
+                            self.send_json({"status": "local_only", "ipv4": None,
+                                            "reachability_verified": False})
+                        else:
+                            self.send_json(api.public_ipv4.get())
                         return
 
                     if path == "/api/system":
