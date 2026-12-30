@@ -3,6 +3,7 @@
 import json
 import http.client
 import ipaddress
+import re
 from urllib.request import urlopen
 import mimetypes
 import os
@@ -1324,6 +1325,49 @@ class HostStickAPI:
             "name": name,
             "secure_access": server.secure_access,
         }
+
+    @staticmethod
+    def validate_playit_address(value):
+        """A shareable Minecraft Java address, never an API key or URL."""
+        if not isinstance(value, str) or len(value) > 259:
+            raise ValueError("Enter a public hostname or IPv4:port.")
+        value = value.strip().lower()
+        if not value:
+            return ""
+        host, sep, port = value.partition(":")
+        if sep and (not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535):
+            raise ValueError("Enter a valid public port (1–65535).")
+        try:
+            ip = ipaddress.IPv4Address(host)
+        except ValueError:
+            ip = None
+        if ip is not None:
+            if not ip.is_global or ip.is_multicast or not sep:
+                raise ValueError("A public IPv4 address requires a valid port.")
+        else:
+            labels = host.split(".")
+            if (len(host) > 253 or len(labels) < 2 or not any(c.isalpha() for c in labels[-1])
+                    or labels[-1] in {"local", "localhost", "internal", "invalid"}
+                    or not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                               for label in labels)):
+                raise ValueError("Enter the Playit public hostname, optionally followed by :port.")
+        return host + (":" + str(int(port)) if sep else "")
+
+    def set_playit_address(self, name, data):
+        if not isinstance(data, dict) or set(data) != {"address"}:
+            raise ValueError("Expected a single public address.")
+        server = self._server(name)
+        if server is None:
+            raise FileNotFoundError(f"Server '{name}' was not found.")
+        if server.server_type != "minecraft":
+            raise ValueError("Playit address display currently supports Minecraft Java only.")
+        address = self.validate_playit_address(data["address"])
+        if address:
+            server.extra["playit_address"] = address
+        else:
+            server.extra.pop("playit_address", None)
+        self.server_manager.save_server(server)
+        return {"success": True, "playit_address": address}
 
     def set_access(self, name, local=None, relay=None):
         """Set the Local (LAN) and/or Relay access switches for one server.
@@ -3218,6 +3262,20 @@ class HostStickAPI:
                                 rename_data.get("name"),
                             )
                         )
+                        return
+
+                    if (upload_parts is not None and len(upload_parts) == 2
+                            and upload_parts[1] == "playit"):
+                        if not ((remote and self._remote_authed()) or
+                                (not remote and self.client_address[0] in ("127.0.0.1", "::1"))):
+                            self.close_connection = True
+                            self.send_error_json("Edit Playit on the HostStick computer or authenticated remote panel.", 403)
+                            return
+                        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+                            raise ValueError("Expected JSON.")
+                        if int(self.headers.get("Content-Length", "0")) > 2048:
+                            raise ValueError("Request too large.")
+                        self.send_json(api.set_playit_address(upload_parts[0], self.read_json()))
                         return
 
                     data = self.read_json()

@@ -255,6 +255,7 @@ class ServerController:
                 "relay_enabled",
                 True
             ),
+            "playit_address": (server.extra or {}).get("playit_address", "") if server.server_type == "minecraft" else "",
             "memory": memory,
 
             "memory_used_bytes": (
@@ -827,6 +828,7 @@ class ServerController:
                         "relay_enabled",
                         True
                     ),
+                    "playit_address": (server.extra or {}).get("playit_address", "") if server.server_type == "minecraft" else "",
                     "error": str(error),
                     "port_changes": [],
                 })
