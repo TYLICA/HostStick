@@ -1213,7 +1213,8 @@ function serverCard(
         server.version
         || "No version configured";
 
-    const address = relayAddressFor(server.name) || localLanAddress(server);
+    const playitAddress = isMinecraft(server) && server.playit_address;
+    const address = playitAddress || relayAddressFor(server.name) || localLanAddress(server);
 
     const hasIcon = !!server.has_icon;
 
@@ -1332,7 +1333,7 @@ function serverCard(
 
 
             <div class="server-address">
-                <span>ADDRESS</span>
+                <span>${playitAddress ? "PLAYIT (saved)" : "ADDRESS"}</span>
                 <code>${escapeHtml(address)}</code>
             </div>
 
@@ -3781,6 +3782,91 @@ function publicAddressRowHtml(server) {
         (hint ? '<div class="muted" id="public-address-hint" style="font-size:12px;line-height:1.45;padding-left:44px;">' + escapeHtml(hint) + '</div>' : '');
 }
 
+function playitAddressRowHtml(server) {
+    if (!isMinecraft(server)) { return ""; }
+    const address = server.playit_address || "";
+    const value = address
+        ? '<code id="playit-address-value" style="overflow-wrap:anywhere;min-width:0;">' + escapeHtml(address) + '</code>'
+        : '<em class="muted">No Playit address saved</em>';
+    return '<div class="addr-row" id="playit-address-row" style="flex-wrap:wrap;"><span class="addr-switch-space"></span>' +
+        '<span class="addr-label">PLAYIT.GG</span>' + value +
+        (address ? '<button type="button" class="secondary-button" data-playit-copy>Copy</button>' : '') +
+        '<button type="button" class="secondary-button" data-playit-edit>' + (address ? 'Edit' : 'Set up') + '</button></div>' +
+        '<div class="muted" style="font-size:12px;line-height:1.45;padding-left:44px;">' +
+        (address ? 'Saved player address (connection not verified). ' : 'Optional external tunnel; no HostStick relay required. ') +
+        'Playit origin: 127.0.0.1:' + escapeHtml(String(server.port || "")) + ' (Minecraft Java TCP). Keep the Playit agent running.</div>';
+}
+
+function openPlayitDialog(server) {
+    if ($("playit-modal")) { return; }
+    const backdrop = document.createElement("div");
+    backdrop.id = "playit-modal";
+    backdrop.className = "modal-backdrop";
+    backdrop.innerHTML = '<div class="modal"><div class="modal-header"><div><span class="eyebrow">EXTERNAL TUNNEL</span>' +
+        '<h2>Playit.gg address</h2></div><button type="button" class="icon-button" data-playit-cancel aria-label="Close">×</button></div>' +
+        '<p>On <a href="https://playit.gg/account/tunnels" target="_blank" rel="noopener noreferrer">Playit.gg</a>, open your Minecraft Java tunnel. ' +
+        'Set its origin to <code>127.0.0.1:' + escapeHtml(String(server.port || "")) + '</code> on this computer, then paste its <strong>Public Address</strong> below.</p>' +
+        '<form id="playit-form"><label class="form-field"><span>Public player address</span>' +
+        '<input id="playit-input" maxlength="259" type="text" autocapitalize="off" spellcheck="false" placeholder="example.tun.ply.gg" value="' + escapeHtml(server.playit_address || "") + '">' +
+        '<small>Hostname (with optional public port), or public IPv4:port. Leave blank to remove. No account credentials needed.</small></label>' +
+        '<p class="muted">This saves the address only; it does not create, start, stop or verify your external Playit tunnel. Never tunnel the admin panel port.</p>' +
+        '<div class="form-error hidden" id="playit-error"></div><div class="modal-actions">' +
+        '<button type="button" class="secondary-button" data-playit-cancel>Cancel</button>' +
+        '<button type="submit" class="primary-button" id="playit-save">Save</button></div></form></div>';
+    document.body.appendChild(backdrop);
+    const input = $("playit-input");
+    input.focus();
+    backdrop.addEventListener("click", event => {
+        if (event.target === backdrop || event.target.closest("[data-playit-cancel]")) { backdrop.remove(); }
+    });
+    $("playit-form").addEventListener("submit", async event => {
+        event.preventDefault();
+        const button = $("playit-save");
+        button.disabled = true;
+        try {
+            const result = await apiPost(serverApi(server.name, "/playit"), {address: input.value.trim()});
+            const current = findServer(server.name);
+            if (current) { current.playit_address = result.playit_address; }
+            backdrop.remove();
+            if (current && parseRoute().server === server.name) { refreshAddressCard(current); }
+            renderDashboard();
+            renderServersPage();
+            toast("Playit.gg", result.playit_address ? "Player address saved." : "Player address removed.");
+        } catch (error) {
+            button.disabled = false;
+            const box = $("playit-error");
+            if (box) { box.textContent = errText(error); box.classList.remove("hidden"); }
+        }
+    });
+}
+
+document.addEventListener("click", async event => {
+    const button = event.target.closest("[data-playit-edit], [data-playit-copy]");
+    if (!button) { return; }
+    const server = findServer(parseRoute().server);
+    if (!server || !isMinecraft(server)) { return; }
+    if (button.hasAttribute("data-playit-edit")) {
+        openPlayitDialog(server);
+        return;
+    }
+    const address = server.playit_address;
+    if (!address) { return; }
+    try {
+        await navigator.clipboard.writeText(address);
+        toast("Playit.gg", "Player address copied.");
+    } catch (error) {
+        const node = $("playit-address-value");
+        if (node) {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            toast("Playit.gg", "Address selected. Use your device’s Copy command.");
+        }
+    }
+});
+
 function serverAddressCardHtml(server) {
     const relay = state.relay || {};
     const relayAvailable = !!(relay.configured || relay.connected);
@@ -3812,6 +3898,7 @@ function serverAddressCardHtml(server) {
         '<div class="addr-row"><span class="addr-switch">' + accessToggleHtml("relay", relayOn, !relayAvailable) + '</span>' +
         '<span class="addr-label">RELAY</span>' +
         relayValue + '</div>' +
+        playitAddressRowHtml(server) +
         '</div>';
 }
 
