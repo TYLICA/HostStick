@@ -1,41 +1,40 @@
-# HostStick - fetch self-contained Java (JRE) runtimes into runtime\java\<platform>\.
-#
-# Windows equivalent of tools/fetch-java.sh. Downloads Eclipse Temurin JREs so
-# Minecraft servers run with no system Java installed. Needs internet once.
-# Call it via "Windows\... " or from the tools folder.
-param(
-    [string]$Platform = "windows-x64"
-)
+# HostStick - fetch portable Eclipse Temurin JREs for Windows.
+# Requires internet once. No system Java installation is needed.
+param([string]$Platform = "windows-x64")
 $ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Root = Split-Path -Parent $Here
 $Base = "https://api.adoptium.net/v3/binary/latest"
-$Versions = @("8", "17", "21", "25")
-$Map = @{ "windows-x64" = @("windows", "x64") }
-$pair = $Map[$Platform]
-if (-not $pair) { Write-Host "Unknown platform '$Platform'"; exit 1 }
-$Os = $pair[0]; $Arch = $pair[1]
-
+$Versions = @("8","17","21","25")
+if ($Platform -ne "windows-x64") { Write-Host "Unknown platform '$Platform'"; exit 1 }
+$failed = $false
 foreach ($ver in $Versions) {
     $dest = Join-Path $Root "runtime\java\$Platform\$ver"
-    if (Test-Path $dest) { Write-Host "  $Platform $ver: already installed."; continue }
-    $url = "$Base/$ver/ga/$Os/$Arch/jre/hotspot/normal/eclipse"
-    $tmp = Join-Path $env:TEMP "hoststick-jre-$ver.tar.gz"
-    Write-Host "  $Platform $ver: downloading ..."
+    $java = Get-ChildItem -LiteralPath $dest -Recurse -Filter java.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($java) { Write-Host "  $Platform ${ver}: already installed."; continue }
+    $url = "$Base/$ver/ga/windows/x64/jre/hotspot/normal/eclipse"
+    $tmp = Join-Path $env:TEMP ("hoststick-jre-$ver-" + [Guid]::NewGuid().ToString("N") + ".zip")
+    $stage = $dest + ".partial-" + [Guid]::NewGuid().ToString("N")
+    Write-Host "  $Platform ${ver}: downloading ..."
     try {
         Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing
+        if ((Get-Item -LiteralPath $tmp).Length -lt 1000000) { throw "Invalid or incomplete Temurin download" }
+        Expand-Archive -LiteralPath $tmp -DestinationPath $stage -Force
+        $java = Get-ChildItem -LiteralPath $stage -Recurse -Filter java.exe | Select-Object -First 1
+        if (-not $java) { throw "Extraction did not produce java.exe" }
+        if (Test-Path -LiteralPath $dest) {
+            # Preserve any incomplete earlier runtime instead of overwriting it.
+            Move-Item -LiteralPath $dest -Destination ($dest + ".previous-" + [Guid]::NewGuid().ToString("N"))
+        }
+        Move-Item -LiteralPath $stage -Destination $dest
+        Write-Host "  $Platform ${ver}: installed -> runtime\java\$Platform\$ver"
     } catch {
-        Write-Host "  $Platform $ver: no Temurin build (skipped)."
-        continue
+        Write-Warning "  $Platform ${ver}: $($_.Exception.Message)"
+        $failed = $true
+    } finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     }
-    if ((Get-Item $tmp).Length -lt 1000000) {
-        Write-Host "  $Platform $ver: no Temurin build (skipped)."
-        Remove-Item $tmp -Force
-        continue
-    }
-    New-Item -ItemType Directory -Force -Path $dest | Out-Null
-    tar -xzf $tmp -C $dest
-    Write-Host "  $Platform $ver: installed -> runtime\java\$Platform\$ver"
-    Remove-Item $tmp -Force
 }
+if ($failed) { Write-Host "Some Java versions could not be installed."; exit 1 }
 Write-Host "Done."
