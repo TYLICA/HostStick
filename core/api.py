@@ -88,6 +88,7 @@ from core.assetto import AssettoManager
 from core.bedrock import BedrockManager
 from core.clientpack import ClientPackManager, MAX_PACK_BYTES
 from core.cloud_backups import CloudBackupManager
+from core.playit import PortablePlayit
 
 API_VERSION = "1"
 
@@ -334,6 +335,7 @@ class HostStickAPI:
 
         # Relay (outbound tunnel) service: manages the Go tunnel agent.
         self.relay = RelayService()
+        self.playit = PortablePlayit()
         # Remote-access password for panel access that arrives via the tunnel.
         self.panel_auth = PanelAuth()
         self.remote_http_server = None
@@ -1353,6 +1355,84 @@ class HostStickAPI:
                 raise ValueError("Enter the Playit public hostname, optionally followed by :port.")
         return host + (":" + str(int(port)) if sep else "")
 
+    def playit_managed(self, name, data):
+        with self.playit.lock:
+            return self._playit_managed(name, data)
+
+    def _playit_managed(self, name, data):
+        if not isinstance(data, dict) or set(data) != {"action"}:
+            raise ValueError("Expected one Playit action.")
+        server = self._server(name)
+        if server is None or server.server_type != "minecraft":
+            raise ValueError("Portable Playit supports Minecraft Java servers.")
+        action = data["action"]
+        port = int(server.port)
+        if not 64005 <= port <= 65535 or port == int(server.management_port):
+            raise ValueError("This is not an eligible HostStick game port.")
+        marker = server.extra.get("playit_managed_marker")
+        if action == "remove":
+            if marker:
+                self.playit.remove(marker)
+                for key in ("playit_managed_marker", "playit_tunnel_id", "playit_origin_port", "playit_address", "playit_last_request"):
+                    server.extra.pop(key, None)
+                self.server_manager.save_server(server)
+            return {"success":True,"address":"","managed":False}
+        if action not in ("publish", "refresh"):
+            raise ValueError("Unknown Playit action.")
+        if not marker:
+            if action == "refresh": return {"managed":False,"address":server.extra.get("playit_address","")}
+            if not self.playit.running(): raise ValueError("Connect Playit first.")
+            marker = "HostStick-" + secrets.token_hex(12)
+            server.extra["playit_managed_marker"] = marker
+            server.extra["playit_origin_port"] = port
+            server.extra.pop("playit_address", None)
+            # Save identity before contacting the cloud: a retry reuses this tunnel name.
+            self.server_manager.save_server(server)
+        existing = server.extra.get("playit_tunnel_id")
+        before = dict(server.extra)
+        if action == "publish" and not existing:
+            # Even if the request times out after Playit accepted it, wait
+            # before trying another create; refresh matches the exact saved name.
+            last = float(server.extra.get("playit_last_request", 0))
+            if time.time() - last < 90:
+                action = "refresh"
+            else:
+                server.extra["playit_last_request"] = time.time()
+                self.server_manager.save_server(server)
+        if existing and action == "publish":
+            result = self.playit.publish(marker,port,create=True,existing_id=existing)
+        else:
+            result = self.playit.publish(marker,port,create=action=="publish")
+        if result.get("tunnel_id"):
+            server.extra["playit_tunnel_id"] = result["tunnel_id"]
+        if action == "publish":
+            server.extra["playit_origin_port"] = port
+        address = result.get("address")
+        if address and not result.get("disabled"):
+            address = self.validate_playit_address(address)
+            server.extra["playit_address"] = address
+        else:
+            server.extra.pop("playit_address", None)
+        if server.extra != before:
+            self.server_manager.save_server(server)
+        return {**result,"address":address if not result.get("disabled") else "","managed":True}
+
+    def supervise_playit(self):
+        # If HostStick reassigned a game port, never automatically forward its old
+        # destination: require a deliberate publish/update before resuming.
+        for server in self.server_manager.list_servers():
+            if server.extra.get("playit_managed_marker") and server.extra.get("playit_origin_port") != server.port:
+                self.playit.disconnect()
+                return
+        self.playit.supervise()
+        if self.playit.running() and self.playit.flag.is_file():
+            for server in self.server_manager.list_servers():
+                if server.extra.get("playit_managed_marker"):
+                    try:
+                        self.playit_managed(server.name, {"action":"refresh"})
+                    except (ValueError, OSError):
+                        pass
+
     def set_playit_address(self, name, data):
         if not isinstance(data, dict) or set(data) != {"address"}:
             raise ValueError("Expected a single public address.")
@@ -1361,6 +1441,8 @@ class HostStickAPI:
             raise FileNotFoundError(f"Server '{name}' was not found.")
         if server.server_type != "minecraft":
             raise ValueError("Playit address display currently supports Minecraft Java only.")
+        if server.extra.get("playit_managed_marker"):
+            raise ValueError("Remove the managed Playit tunnel before editing its address manually.")
         address = self.validate_playit_address(data["address"])
         if address:
             server.extra["playit_address"] = address
@@ -1445,6 +1527,9 @@ class HostStickAPI:
         return {"success": True, "removed": True}
 
     def delete_server(self, name):
+        server = self._server(name)
+        if server and server.extra.get("playit_managed_marker"):
+            raise ValueError("Remove the managed Playit tunnel in the server overview before deleting this server.")
         result = self._json_safe(
             self.controller.delete(name)
         )
@@ -1972,6 +2057,7 @@ class HostStickAPI:
             return {"success": False, "error": str(error)}
 
         # Stop the tunnel agent as the panel goes down.
+        self.playit.shutdown()
         try:
             self.relay.stop_agent()
         except Exception:
@@ -2303,6 +2389,24 @@ class HostStickAPI:
                 )
                 return False
 
+            def require_playit_local(self):
+                host = self.headers.get("Host", "")
+                try:
+                    parsed_host = urlparse("http://" + host)
+                    allowed = (not remote and self.client_address[0] in ("127.0.0.1", "::1")
+                               and parsed_host.hostname in ("localhost", "127.0.0.1", "::1")
+                               and parsed_host.port == self.server.server_port)
+                    origin = self.headers.get("Origin")
+                    if origin:
+                        allowed = allowed and origin == "http://" + host
+                except ValueError:
+                    allowed = False
+                if allowed:
+                    return True
+                self.close_connection = True
+                self.send_error_json("Portable Playit can only be managed from the local HostStick panel.", 403)
+                return False
+
             def require_cloud_admin(self):
                 if remote and self._remote_authed():
                     return True
@@ -2568,6 +2672,11 @@ class HostStickAPI:
 
                     if path == "/api/relay/log":
                         self.send_json(api.relay_log())
+                        return
+
+                    if path == "/api/playit/status":
+                        if self.require_playit_local():
+                            self.send_json(api.playit.status())
                         return
 
                     if path == "/api/public-address":
@@ -3264,6 +3373,24 @@ class HostStickAPI:
                         )
                         return
 
+                    if (path in ("/api/playit/connect", "/api/playit/disconnect")
+                            or (upload_parts is not None and len(upload_parts) == 2
+                                and upload_parts[1] == "playit-managed")):
+                        if not self.require_playit_local():
+                            return
+                        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+                            raise ValueError("Expected JSON.")
+                        if int(self.headers.get("Content-Length", "0")) > 2048:
+                            raise ValueError("Request too large.")
+                        payload = self.read_json()
+                        if path == "/api/playit/connect":
+                            self.send_json(api.playit.connect())
+                        elif path == "/api/playit/disconnect":
+                            self.send_json(api.playit.disconnect())
+                        else:
+                            self.send_json(api.playit_managed(upload_parts[0], payload))
+                        return
+
                     if (upload_parts is not None and len(upload_parts) == 2
                             and upload_parts[1] == "playit"):
                         if not ((remote and self._remote_authed()) or
@@ -3705,6 +3832,17 @@ def run_server(
     except Exception as error:  # pragma: no cover
         print(f"Tunnel agent error: {error}")
 
+    def portable_playit_supervisor():
+        while not relay_stop.is_set():
+            try:
+                api.supervise_playit()
+            except Exception:
+                pass
+            if relay_stop.wait(20):
+                break
+
+    threading.Thread(target=portable_playit_supervisor, name="hoststick-playit-supervisor", daemon=True).start()
+
     def relay_supervisor():
         # Once a relay is chosen, keep the agent running: relaunch it if it
         # ever dies, and re-check the config so enable/disable is honoured.
@@ -3758,6 +3896,7 @@ def run_server(
         api.bedrock.shutdown()
         api.scheduler.stop()
         api.assetto.shutdown()
+        api.playit.shutdown()
         try:
             relay_stop.set()
         except Exception:

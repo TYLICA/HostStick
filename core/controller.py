@@ -256,6 +256,7 @@ class ServerController:
                 True
             ),
             "playit_address": (server.extra or {}).get("playit_address", "") if server.server_type == "minecraft" else "",
+            "playit_managed": bool((server.extra or {}).get("playit_managed_marker")),
             "memory": memory,
 
             "memory_used_bytes": (
@@ -829,6 +830,7 @@ class ServerController:
                         True
                     ),
                     "playit_address": (server.extra or {}).get("playit_address", "") if server.server_type == "minecraft" else "",
+                    "playit_managed": bool((server.extra or {}).get("playit_managed_marker")),
                     "error": str(error),
                     "port_changes": [],
                 })
