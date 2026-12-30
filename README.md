@@ -119,3 +119,10 @@ Based on [dancrafthero/HostStick](https://github.com/dancrafthero/HostStick). Th
 - Java setup uses ZIP extraction for Windows Temurin JREs 8, 17, 21 and 25, validates `java.exe`, and preserves incomplete existing runtime directories.
 - Existing Alpha 4 users can stop HostStick and replace only those two scripts in `tools/`; keep worlds, config and backups unchanged. Run the existing Setup Python launcher again if needed. These fixes are included in new downloads of the `multiserver-alpha` branch.
 - PowerShell syntax and Java ZIP installation/re-run with local fixtures passed; a real Windows-host install was not tested.
+
+
+## Direct internet address in the server panel
+
+When a Minecraft Java server page is opened on the HostStick computer (localhost), the address card shows a **PUBLIC IP** row with the host's detected public IPv4 and that game's own port. The lookup uses api.ipify.org over HTTPS, sends no account information, and is cached in memory for five minutes (failed checks retry after 30 seconds). It is not exposed on the unauthenticated LAN or remote relay panel.
+
+This address is **not proof that the server is reachable**. Keep LAN access enabled, restart if changing access, forward only the game's TCP port to the HostStick computer in your router, and allow that port in the firewall. Friends use the displayed address. CGNAT, double NAT, VPN or proxy may prevent direct hosting. If direct access is not available, use an independently configured relay/tunnel instead. Never forward the admin panel port.
