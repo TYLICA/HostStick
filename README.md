@@ -110,3 +110,12 @@ A real Windows Assetto Corsa game session, Content Manager auto-download, live G
 ## Credits and license
 
 Based on [dancrafthero/HostStick](https://github.com/dancrafthero/HostStick). The original upstream credits and MIT license are preserved. See [LICENSE](LICENSE).
+
+
+## Windows runtime hotfix (30 December 2026)
+
+- Fixed PowerShell variable interpolation in `tools/fetch-python.ps1` and `tools/fetch-java.ps1`.
+- Python setup checks the official CPython archive SHA-256 and extraction exit code.
+- Java setup uses ZIP extraction for Windows Temurin JREs 8, 17, 21 and 25, validates `java.exe`, and preserves incomplete existing runtime directories.
+- Existing Alpha 4 users can stop HostStick and replace only those two scripts in `tools/`; keep worlds, config and backups unchanged. Run the existing Setup Python launcher again if needed. These fixes are included in new downloads of the `multiserver-alpha` branch.
+- PowerShell syntax and Java ZIP installation/re-run with local fixtures passed; a real Windows-host install was not tested.
