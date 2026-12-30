@@ -26,8 +26,8 @@ GAME_TYPES = {
         "launch": "minecraft",
         "versions": True,
         "mods": True,
-        "tabs": ["overview", "console", "files", "configuration",
-                 "backups", "players", "logs", "mods"],
+        "tabs": ["overview", "console", "files", "gamerules",
+                 "configuration", "backups", "players", "logs", "mods"],
         "create_fields": ["software", "version"],
     },
 

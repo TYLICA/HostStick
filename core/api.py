@@ -145,6 +145,10 @@ PANEL_DIR = ROOT / "panel"
 
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024
 
+# Modrinth project id for Fabric API. Almost every Fabric mod needs it, so a
+# new Fabric server gets it automatically.
+FABRIC_API_PROJECT = "P7dR8mSH"
+
 # A Minecraft server-icon.png must be exactly 64x64 and small.
 MAX_ICON_BYTES = 1024 * 1024
 ICON_SIZE = 64
@@ -891,6 +895,18 @@ class HostStickAPI:
                 except Exception:
                     pass
                 raise
+
+            # Fabric servers almost always need Fabric API, so fetch it now
+            # and a fresh modded server can start with the core library ready.
+            if server.software == "fabric":
+                try:
+                    self.modrinth.install(
+                        server.name, FABRIC_API_PROJECT
+                    )
+                except Exception:
+                    # Best effort: never block creating the server if Modrinth
+                    # is unreachable or the version has no Fabric API build.
+                    pass
 
         if server_type != "minecraft":
             known = known or {}

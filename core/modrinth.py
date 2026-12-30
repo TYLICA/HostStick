@@ -42,6 +42,7 @@ class ModrinthManager:
     def __init__(self, server_manager, controller):
         self.servers, self.controller = server_manager, controller
         self.cache = {}
+        self.project_cache = {}
 
     def _json(self, url):
         if not url.startswith(API + "/"):
@@ -69,6 +70,28 @@ class ModrinthManager:
             json.JSONDecodeError,
         ) as exc:
             raise RuntimeError(f"Modrinth API is unavailable: {exc}") from exc
+
+    def _project(self, project_id):
+        """Title, description and icon for a project (cached, best effort)."""
+        project_id = str(project_id or "")
+        if not ID_RE.fullmatch(project_id):
+            return {}
+        cached = self.project_cache.get(project_id)
+        if cached is not None:
+            return dict(cached)
+        try:
+            data = self._json(
+                f"{API}/project/{urllib.parse.quote(project_id, safe='')}"
+            )
+        except Exception:
+            data = {}
+        value = {
+            "title": str(data.get("title") or ""),
+            "description": str(data.get("description") or ""),
+            "icon_url": str(data.get("icon_url") or ""),
+        }
+        self.project_cache[project_id] = value
+        return dict(value)
 
     def _server(self, name):
         server = self.servers.load_server(name)
@@ -163,6 +186,21 @@ class ModrinthManager:
             if path.is_file() and not path.is_symlink() and path.suffix.lower() == ".jar"
         ]
 
+    def _installed_list(self, folder, meta=None):
+        """Installed JARs, each enriched with the Modrinth metadata we kept
+        when it was installed (title, description, icon, version)."""
+        meta = meta or {}
+        items = self._installed(folder)
+        for item in items:
+            info = meta.get(item["filename"])
+            if isinstance(info, dict):
+                for key in (
+                    "title", "description", "icon_url",
+                    "version_number", "project_id",
+                ):
+                    item[key] = info.get(key) or ""
+        return items
+
     def status(self, name):
         server, root, folder, version, kind, loader, folder_name, label = self._server(name)
         try:
@@ -185,7 +223,9 @@ class ModrinthManager:
             "folder": folder_name,
             "game_version": version,
             "compatibility": compatibility,
-            "installed": self._installed(folder),
+            "installed": self._installed_list(
+                folder, (server.extra or {}).get("mod_meta")
+            ),
             "running": str(self.controller.status(name).get("state", "")).upper() == "RUNNING",
         }
 
@@ -309,7 +349,7 @@ class ModrinthManager:
             raise ValueError(f"{filename} is not a valid JAR/ZIP archive.")
         return filename, data
 
-    def _plan(self, project_id, game_version, loader, plan, seen, depth=0, version_id=None):
+    def _plan(self, project_id, game_version, loader, plan, seen, depth=0, version_id=None, meta=None):
         if depth > 20:
             raise ValueError("This project has too many nested required dependencies.")
         key = "v:" + version_id if version_id else "p:" + project_id
@@ -335,12 +375,12 @@ class ModrinthManager:
             if dependency.get("version_id"):
                 self._plan(
                     "", game_version, loader, plan, seen,
-                    depth + 1, str(dependency["version_id"]),
+                    depth + 1, str(dependency["version_id"]), meta=meta,
                 )
             elif dependency.get("project_id"):
                 self._plan(
                     str(dependency["project_id"]), game_version, loader,
-                    plan, seen, depth + 1,
+                    plan, seen, depth + 1, meta=meta,
                 )
             else:
                 raise ValueError("A required dependency could not be identified.")
@@ -363,6 +403,16 @@ class ModrinthManager:
             )
         plan[filename] = data
 
+        if meta is not None:
+            project = self._project(version.get("project_id"))
+            meta[filename] = {
+                "project_id": str(version.get("project_id") or ""),
+                "title": project.get("title") or "",
+                "description": project.get("description") or "",
+                "icon_url": project.get("icon_url") or "",
+                "version_number": str(version.get("version_number") or ""),
+            }
+
     def _backup(self, name, folder, folder_name):
         stamp = time.strftime("%Y%m%d-%H%M%S")
         suffix = int(time.time() * 1000) % 1000
@@ -382,7 +432,15 @@ class ModrinthManager:
                 f"Modrinth does not support this {label}/Minecraft combination."
             )
         plan = {}
-        self._plan(str(project_id), version, loader, plan, set())
+        meta = {}
+        self._plan(str(project_id), version, loader, plan, set(), meta=meta)
+
+        # Remember what each file is so the panel can show its name and icon.
+        mod_meta = dict((server.extra or {}).get("mod_meta") or {})
+        mod_meta.update(meta)
+        server.extra["mod_meta"] = mod_meta
+        self.servers.save_server(server)
+
         existing = {
             path.name for path in folder.iterdir()
             if path.is_file() and not path.is_symlink()
@@ -392,7 +450,7 @@ class ModrinthManager:
             return {
                 "success": True,
                 "message": "This project and its required files already appear to be installed.",
-                "installed": self._installed(folder),
+                "installed": self._installed_list(folder, mod_meta),
             }
         backup = self._backup(server.name, folder, folder_name)
         try:
@@ -415,7 +473,7 @@ class ModrinthManager:
                 "dependencies. Restart the server manually to load them."
             ),
             "backup": str(backup),
-            "installed": self._installed(folder),
+            "installed": self._installed_list(folder, mod_meta),
         }
 
     def remove(self, name, filename):
@@ -433,6 +491,12 @@ class ModrinthManager:
             raise FileNotFoundError("That JAR file was not found.")
         backup = self._backup(server.name, folder, folder_name)
         target.unlink()
+
+        mod_meta = dict((server.extra or {}).get("mod_meta") or {})
+        mod_meta.pop(filename, None)
+        server.extra["mod_meta"] = mod_meta
+        self.servers.save_server(server)
+
         return {
             "success": True,
             "message": (
@@ -440,5 +504,5 @@ class ModrinthManager:
                 "the server manually to unload it."
             ),
             "backup": str(backup),
-            "installed": self._installed(folder),
+            "installed": self._installed_list(folder, mod_meta),
         }

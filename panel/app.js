@@ -1703,6 +1703,7 @@ function renderServerDetail(
         ["installations", "Installation"],
         ["console", "Console"],
         ["files", "Files"],
+        ["gamerules", "Game rules"],
         ["configuration", "Configuration"],
         ["backups", "Backups"],
         ["players", "Players"],
@@ -3194,6 +3195,8 @@ function openCreateModal() {
     $("create-server-error").classList.add("hidden");
     $("create-server-form").reset();
 
+    resetCreateWorld();
+
     prepareCreateDialog();
 
     loadCreateVersionOptions();
@@ -3304,6 +3307,13 @@ async function createServer(
             payload.max_players = $("create-max-players") ? $("create-max-players").value : "";
             payload.view_distance = $("create-view") ? $("create-view").value : "";
             payload.simulation_distance = $("create-sim") ? $("create-sim").value : "";
+
+            // Seed and world type only apply to a brand new world, so they
+            // are ignored when an existing world folder is being imported.
+            if (!state.createWorld) {
+                payload.seed = $("create-seed") ? $("create-seed").value.trim() : "";
+                payload.level_type = $("create-world-type") ? $("create-world-type").value : "";
+            }
         }
 
         document
@@ -3320,6 +3330,23 @@ async function createServer(
                 "/api/servers",
                 payload
             );
+
+        if (serverType === "minecraft" && state.createWorld) {
+
+            submit.textContent = "Importing world…";
+
+            try {
+                await uploadCreateWorld(name);
+                toast(
+                    "World imported",
+                    "Your world folder was copied into the new server."
+                );
+            } catch (error) {
+                toast("World import failed", errText(error), "error");
+            } finally {
+                clearInstallStatus();
+            }
+        }
 
         closeCreateModal();
 
@@ -3371,6 +3398,126 @@ function showCreateError(
     element.classList.remove(
         "hidden"
     );
+}
+
+
+/* ============================================================
+   CREATE SERVER — world folder import
+   The user can point at a copy of an existing world folder; its
+   terrain, seed, player inventories and mobs are copied into the
+   new server so it continues where that world left off.
+   ============================================================ */
+
+function resetCreateWorld() {
+    state.createWorld = null;
+
+    const input = $("create-world-input");
+    if (input) { input.value = ""; }
+
+    const nameEl = $("create-world-name");
+    if (nameEl) { nameEl.textContent = "No folder selected"; }
+
+    const clear = $("create-world-clear");
+    if (clear) { clear.hidden = true; }
+
+    setCreateWorldFieldsEnabled(true);
+}
+
+function setCreateWorldFieldsEnabled(enabled) {
+    ["create-seed", "create-world-type"].forEach(function (id) {
+        const el = $(id);
+        if (el) { el.disabled = !enabled; }
+    });
+
+    const row = $("create-world-row");
+    if (row) { row.classList.toggle("disabled", !enabled); }
+}
+
+function handleCreateWorldFiles(fileList) {
+    const files = Array.from(fileList || []);
+
+    if (!files.length) { return; }
+
+    // Locate level.dat and use its folder as the world root, so the user may
+    // pick either the world folder itself or a folder that contains it.
+    const level = files.find(function (file) {
+        const rel = String(file.webkitRelativePath || file.name).replace(/\\/g, "/");
+        return rel.split("/").pop() === "level.dat";
+    });
+
+    if (!level) {
+        toast(
+            "World import",
+            "That folder does not look like a Minecraft world (no level.dat found).",
+            "error"
+        );
+        resetCreateWorld();
+        return;
+    }
+
+    const levelRel = String(level.webkitRelativePath || level.name).replace(/\\/g, "/");
+    const base = levelRel.split("/").slice(0, -1).join("/");
+    const prefix = base ? base + "/" : "";
+
+    const entries = [];
+
+    files.forEach(function (file) {
+        const rel = String(file.webkitRelativePath || file.name).replace(/\\/g, "/");
+
+        if (prefix && rel.indexOf(prefix) !== 0) { return; }
+
+        const inner = prefix ? rel.slice(prefix.length) : rel;
+        if (!inner) { return; }
+
+        entries.push({ file: file, path: inner });
+    });
+
+    state.createWorld = { base: base || "world", entries: entries };
+
+    const nameEl = $("create-world-name");
+    if (nameEl) {
+        nameEl.textContent = (base || "world") + ": " + entries.length + " file(s)";
+    }
+
+    const clear = $("create-world-clear");
+    if (clear) { clear.hidden = false; }
+
+    setCreateWorldFieldsEnabled(false);
+}
+
+async function uploadCreateWorld(name) {
+    const world = state.createWorld;
+
+    if (!world || !world.entries.length) { return; }
+
+    const total = world.entries.length;
+    let done = 0;
+    const queue = world.entries.slice();
+
+    async function worker() {
+        while (queue.length) {
+            const item = queue.shift();
+            const url = serverApi(
+                name,
+                "/upload?path=" + encodeURIComponent("world/" + item.path)
+            );
+
+            await apiUpload(url, item.file);
+
+            done += 1;
+            setInstallStatus(
+                "Importing world: " + done + " / " + total + " files",
+                false,
+                null,
+                Math.round((done / total) * 100)
+            );
+        }
+    }
+
+    const workers = [];
+    for (let index = 0; index < 3; index += 1) { workers.push(worker()); }
+
+    await Promise.all(workers);
 }
 
 
@@ -3930,7 +4077,7 @@ document.addEventListener("click", function (event) {
 
 // Fill these in once the project is published.
 const HOSTSTICK_GITHUB_URL = "https://github.com/dancrafthero/HostStick";
-const HOSTSTICK_YOUTUBE_URL = "";
+const HOSTSTICK_YOUTUBE_URL = "https://www.youtube.com/@HostStick";
 
 async function renderBillingPage() {
     const container = $("billing-content");
@@ -4584,6 +4731,33 @@ $("create-software")
         "change",
         () => {
             loadCreateVersionOptions();
+        }
+    );
+
+
+$("create-world-pick")
+    ?.addEventListener(
+        "click",
+        () => {
+            $("create-world-input")?.click();
+        }
+    );
+
+
+$("create-world-input")
+    ?.addEventListener(
+        "change",
+        event => {
+            handleCreateWorldFiles(event.target.files);
+        }
+    );
+
+
+$("create-world-clear")
+    ?.addEventListener(
+        "click",
+        () => {
+            resetCreateWorld();
         }
     );
 
@@ -6856,6 +7030,7 @@ window.addEventListener("beforeunload", event => {
    ============================================================ */
 
 STATEFUL_DETAIL_TABS.add("configuration");
+STATEFUL_DETAIL_TABS.add("gamerules");
 STATEFUL_DETAIL_TABS.add("players");
 
 function isMinecraft(server) {
@@ -6954,6 +7129,10 @@ renderServerTab = function (server, tab) {
         renderConfigTab(server);
         return;
     }
+    if (tab === "gamerules" && isMinecraft(server)) {
+        renderGamerulesTab(server);
+        return;
+    }
     if (tab === "players" && isMinecraft(server)) {
         renderPlayersTab(server);
         return;
@@ -6975,8 +7154,10 @@ function cfgFieldHtml(field) {
 
     if (field.type === "choice") {
         const options = field.choices.map(function (choice) {
+            const label = (field.labels && field.labels[choice])
+                || (choice.charAt(0).toUpperCase() + choice.slice(1));
             return '<option value="' + escapeHtml(choice) + '"' + (choice === field.value ? " selected" : "") +
-                '>' + escapeHtml(choice.charAt(0).toUpperCase() + choice.slice(1)) + '</option>';
+                '>' + escapeHtml(label) + '</option>';
         }).join("");
         return '<label class="form-field"><span>' + label + '</span><select data-setting-key="' + key +
             '" data-orig="' + orig + '">' + options + '</select>' + desc + '</label>';
@@ -7005,6 +7186,46 @@ function cfgFieldHtml(field) {
         '" data-orig="' + orig + '" value="' + orig + '">' + desc + genNote + '</label>';
 }
 
+function iconSectionHtml() {
+    return '<div class="cfg-section" id="cfg-sec-icon"><h4>Server icon</h4>' +
+        '<p class="detail-panel-description">Shown next to the server in the Minecraft multiplayer list. Cropped to a square and saved as a 64\u00d764 PNG (<code>server-icon.png</code>) in the server folder.</p>' +
+        '<div class="icon-editor">' +
+        '<div class="icon-preview" id="server-icon-preview"><div class="server-icon-placeholder">?</div></div>' +
+        '<div class="icon-editor-actions">' +
+        '<button class="secondary-button" type="button" id="icon-upload-btn">Upload image\u2026</button>' +
+        '<button class="secondary-button" type="button" id="icon-remove-btn" hidden>Remove</button>' +
+        '<span class="muted" id="icon-hint">PNG, JPG, WebP or GIF. You can pan and zoom.</span>' +
+        '</div>' +
+        '<input type="file" id="icon-file-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>' +
+        '</div></div>';
+}
+
+// Render a list of settings fields as separate boxed sections, grouped by the
+// field's "group". Text inputs and dropdowns sort before checkboxes so a box
+// reads tidily.
+function settingsSectionsHtml(fields) {
+    const groups = [];
+    const byGroup = {};
+
+    fields.forEach(function (field) {
+        const group = field.group || "Other";
+        if (!byGroup[group]) { byGroup[group] = []; groups.push(group); }
+        byGroup[group].push(field);
+    });
+
+    return groups.map(function (group) {
+        const sectionFields = byGroup[group].slice().sort(function (a, b) {
+            return (a.type === "bool" ? 1 : 0) - (b.type === "bool" ? 1 : 0);
+        });
+        const groupId = "cfg-sec-" + String(group).toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-+|-+$/g, "");
+
+        return '<div class="cfg-section" id="' + groupId + '"><h4>' + escapeHtml(group) + '</h4><div class="cfg-grid">' +
+            sectionFields.map(cfgFieldHtml).join("") + '</div></div>';
+    }).join("");
+}
+
 async function renderConfigTab(server) {
     const container = $("server-detail-tab-content");
     if (!container) { return; }
@@ -7029,23 +7250,23 @@ async function renderConfigTab(server) {
     const target = $("server-detail-tab-content");
     if (!target || state.currentServerTab !== "configuration" || state.currentServer !== server.name) { return; }
 
-    const groups = [];
-    const byGroup = {};
-    data.fields.forEach(function (field) {
-        const g = field.group || "Other";
-        if (!byGroup[g]) { byGroup[g] = []; groups.push(g); }
-        byGroup[g].push(field);
+    // Game rules live on their own tab, so keep them out of Configuration.
+    const properties = data.fields.filter(function (field) {
+        return field.kind !== "gamerule";
     });
 
     const general = data.general;
 
-    let html = '<div class="detail-panel cfg-panel">' +
+    let html = '<div class="cfg-page">' +
         '<div class="cfg-top"><div><h3>Configuration</h3>' +
-        '<p class="detail-panel-description">Minecraft ' + escapeHtml(data.version) + ' · ' +
+        '<p class="detail-panel-description">Minecraft ' + escapeHtml(data.version) + '. ' +
         (data.running
-            ? 'Server is running: game rules, difficulty and whitelist apply instantly, everything else after a restart.'
+            ? 'Server is running: difficulty and whitelist apply instantly, everything else after a restart.'
             : 'Server is stopped: changes apply the next time it starts.') +
         '</p></div><button class="primary-button" type="button" data-cfg-save>Save changes</button></div>';
+
+    // The server icon sits at the top of the page.
+    html += iconSectionHtml();
 
     html += '<div class="cfg-section" id="cfg-sec-resources"><h4>Resources</h4><div class="cfg-grid">' +
         '<label class="form-field"><span>Minimum memory (MB)</span><input type="number" id="cfg-mem-min" min="128" step="128" value="' +
@@ -7056,31 +7277,7 @@ async function renderConfigTab(server) {
         (general.include_in_restart ? "true" : "false") + '"' + (general.include_in_restart ? " checked" : "") +
         '><span><strong>Include in scheduled restart group</strong><small>Restarted by the scheduled restart group task on the Schedule page.</small></span></label></div>';
 
-    groups.forEach(function (group) {
-        // Text inputs / dropdowns first, checkboxes last, so a section reads tidily.
-        const sectionFields = byGroup[group].slice().sort(function (a, b) {
-            return (a.type === "bool" ? 1 : 0) - (b.type === "bool" ? 1 : 0);
-        });
-        const groupId = "cfg-sec-" + String(group).toLowerCase()
-            .replace(/[^a-z0-9]+/g, "-")
-            .replace(/^-+|-+$/g, "");
-
-        html += '<div class="cfg-section" id="' + groupId + '"><h4>' + escapeHtml(group) + '</h4><div class="cfg-grid">' +
-            sectionFields.map(cfgFieldHtml).join("") + '</div></div>';
-    });
-
-    html += '<div class="cfg-section" id="cfg-sec-icon"><h4>Server icon</h4>' +
-        '<p class="detail-panel-description">Shown next to the server in the Minecraft multiplayer list. Cropped to a square and saved as a 64\u00d764 PNG (<code>server-icon.png</code>) in the server folder.</p>' +
-        '<div class="icon-editor">' +
-        '<div class="icon-preview" id="server-icon-preview"><div class="server-icon-placeholder">?</div></div>' +
-        '<div class="icon-editor-actions">' +
-        '<button class="secondary-button" type="button" id="icon-upload-btn">Upload image\u2026</button>' +
-        '<button class="secondary-button" type="button" id="icon-remove-btn" hidden>Remove</button>' +
-        '<span class="muted" id="icon-hint">PNG, JPG, WebP or GIF \u2014 you can pan and zoom.</span>' +
-        '</div>' +
-        '<input type="file" id="icon-file-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>' +
-        '</div></div>';
-
+    html += settingsSectionsHtml(properties);
 
     html += '</div>';
 
@@ -7089,6 +7286,44 @@ async function renderConfigTab(server) {
     loadServerIcon(server.name);
 }
 
+async function renderGamerulesTab(server) {
+    const container = $("server-detail-tab-content");
+    if (!container) { return; }
+
+    container.innerHTML = '<div class="detail-panel">' + emptyStateHtml("Loading game rules…", "") + '</div>';
+
+    let data;
+    try {
+        data = await apiGet(serverApi(server.name, "/settings"));
+    } catch (error) {
+        if ($("server-detail-tab-content") && state.currentServerTab === "gamerules") {
+            $("server-detail-tab-content").innerHTML =
+                '<div class="detail-panel">' + emptyStateHtml("Unable to load game rules", errText(error)) + '</div>';
+        }
+        return;
+    }
+
+    const target = $("server-detail-tab-content");
+    if (!target || state.currentServerTab !== "gamerules" || state.currentServer !== server.name) { return; }
+
+    const rules = data.fields.filter(function (field) {
+        return field.kind === "gamerule";
+    });
+
+    let html = '<div class="cfg-page">' +
+        '<div class="cfg-top"><div><h3>Game rules</h3>' +
+        '<p class="detail-panel-description">Minecraft ' + escapeHtml(data.version) + '. ' +
+        (data.running
+            ? 'Game rules apply instantly while the server is running.'
+            : 'Game rules apply the next time the server starts.') +
+        '</p></div><button class="primary-button" type="button" data-cfg-save>Save changes</button></div>';
+
+    html += settingsSectionsHtml(rules);
+
+    html += '</div>';
+
+    target.innerHTML = html;
+}
 
 document.addEventListener("change", async function (event) {
     const input = event.target.closest("[data-access-toggle]");
@@ -8050,6 +8285,32 @@ async function checkServerModsSupport(server) {
     }
 }
 
+function modInstalledRowHtml(item) {
+    const title = item.title || item.filename;
+    const desc = item.description || "";
+    const icon = item.icon_url
+        ? '<img class="mods-installed-icon" src="' + escapeHtml(item.icon_url) + '" alt="" loading="lazy" referrerpolicy="no-referrer">'
+        : '<span class="mods-installed-icon mods-installed-icon-fallback"></span>';
+
+    const parts = [item.filename];
+    if (item.version_number) { parts.push("v" + item.version_number); }
+    parts.push(formatBytes(item.size_bytes || 0));
+
+    const link = item.project_id
+        ? '<a class="mods-installed-link" href="https://modrinth.com/project/' +
+            encodeURIComponent(item.project_id) +
+            '" target="_blank" rel="noopener noreferrer">View on Modrinth</a>'
+        : "";
+
+    return '<div class="mods-installed-row"><div class="mods-file-info mods-file-info-rich">' + icon +
+        '<div class="mods-file-text"><strong>' + escapeHtml(title) + '</strong>' +
+        (desc ? '<span class="mods-file-desc">' + escapeHtml(desc) + '</span>' : "") +
+        '<span class="mods-file-meta">' + escapeHtml(parts.join(" \u00b7 ")) + '</span>' +
+        link +
+        '</div></div><button type="button" class="danger-button" data-mod-action="remove" data-mod-filename="' +
+        escapeHtml(item.filename) + '">Remove</button></div>';
+}
+
 async function renderModsTab(server) {
     const container = $("server-detail-tab-content");
     if (!container) return;
@@ -8074,7 +8335,7 @@ async function renderModsTab(server) {
           <form id="mods-search-form" class="mods-search-form"><input id="mods-search-query" type="search" minlength="2" maxlength="120" placeholder="Search Modrinth ${kind.toLowerCase()}…" required><button class="primary-button" type="submit">Search</button></form>
           <div id="mods-search-message" class="mods-notice" hidden></div><div id="mods-search-results" class="mods-results"></div>
           <div class="mods-installed-heading"><h3>Installed JAR files</h3><span>${installed.length} file(s)</span></div>
-          ${installed.length ? `<div class="mods-installed-list">${installed.map(x => `<div class="mods-installed-row"><div class="mods-file-info"><strong>${escapeHtml(x.filename)}</strong><span>${formatBytes(x.size_bytes || 0)}</span></div><button type="button" class="danger-button" data-mod-action="remove" data-mod-filename="${escapeHtml(x.filename)}">Remove</button></div>`).join("")}</div>` : `<p class="mods-empty">No JAR files found. You can add compatible JARs through the Files tab.</p>`}
+          ${installed.length ? `<div class="mods-installed-list">${installed.map(modInstalledRowHtml).join("")}</div>` : `<p class="mods-empty">No JAR files found. You can add compatible JARs through the Files tab.</p>`}
           <p class="mods-footnote">Install and remove require the server to be stopped. HostStick saves a dated safety copy first. Restart the server manually after changes.</p>
         </div>`;
     } catch (e) {
@@ -9135,6 +9396,14 @@ const TOUR_STEPS = [
         route: "#current-server"
     },
     {
+        selector: "#cfg-sec-icon",
+        title: "The server icon",
+        text: "The icon is the first box now. It is what players see next to your server in their multiplayer list.",
+        advance: "next",
+        route: "#current-server",
+        tab: "configuration"
+    },
+    {
         selector: "#cfg-sec-resources",
         title: "Memory and restarts",
         text: "Maximum memory is the RAM ceiling; minimum is where it starts. The checkbox adds this server to the scheduled restart group.",
@@ -9145,7 +9414,7 @@ const TOUR_STEPS = [
     {
         selector: "#cfg-sec-general",
         title: "General settings",
-        text: "MOTD is the line players read in their multiplayer list; here you also set max players, difficulty and game mode.",
+        text: "Each group of settings is its own box now. MOTD, max players, difficulty and game mode live here.",
         advance: "next",
         route: "#current-server",
         tab: "configuration"
@@ -9153,26 +9422,25 @@ const TOUR_STEPS = [
     {
         selector: "#cfg-sec-world",
         title: "World settings",
-        text: "Lower render and simulation distance if the server lags; spawn protection, flight and the seed live here too.",
+        text: "Lower render and simulation distance if the server lags; spawn protection, flight, world type and the seed live here too.",
         advance: "next",
         route: "#current-server",
         tab: "configuration"
     },
     {
-        selector: "#cfg-sec-game-rules",
+        selector: '[data-server-tab="gamerules"]',
         title: "Game rules",
-        text: "Minecraft's own rules: sleep percentage, keep inventory, mob griefing, day/night, phantoms, damage and tick speed.",
-        advance: "next",
-        route: "#current-server",
-        tab: "configuration"
+        text: "Click Game rules. Minecraft's own rules now have their own tab.",
+        advance: "click",
+        route: "#current-server"
     },
     {
-        selector: "#cfg-sec-icon",
-        title: "The server icon",
-        text: "The icon here is what players see next to your server in their multiplayer list.",
+        selector: "#cfg-sec-mobs",
+        title: "Rules, grouped",
+        text: "Game rules are grouped into boxes too: mobs, survival, blocks, chat and more. They apply live while the server runs.",
         advance: "next",
         route: "#current-server",
-        tab: "configuration"
+        tab: "gamerules"
     },
     {
         selector: '[data-server-tab="players"]',

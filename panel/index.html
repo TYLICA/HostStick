@@ -828,7 +828,7 @@
             <div id="create-minecraft-fields" class="create-minecraft-only">
 
                 <label class="form-field">
-                    <span>Server software</span>
+                    <span>Software and version</span>
                     <select id="create-software" name="software">
                         <option value="vanilla">Vanilla</option>
                         <option value="paper">Paper</option>
@@ -840,23 +840,16 @@
                         <option value="neoforge">NeoForge</option>
                         <option value="sponge">Sponge</option>
                     </select>
-                </label>
-
-                <label class="form-field">
-
-                    <span>
-                        Minecraft version
-                    </span>
-
                     <select
                         id="create-version"
                         name="version"
+                        class="sub-select"
                     >
                         <option value="">
                             Loading versions…
                         </option>
                     </select>
-
+                    <small>Pick the server software, then the Minecraft version to run it on.</small>
                 </label>
 
             </div>
@@ -878,13 +871,32 @@
             </div>
 
             <div class="create-minecraft-only">
-                <div class="form-row">
+                <div class="form-row form-row-3">
                     <label class="form-field"><span>Max players</span><input id="create-max-players" type="number" min="1" max="1000" value="20"></label>
                     <label class="form-field"><span>Render distance (chunks)</span><input id="create-view" type="number" min="2" max="32" value="10"></label>
-                </div>
-                <div class="form-row">
                     <label class="form-field"><span>Simulation distance (chunks)</span><input id="create-sim" type="number" min="3" max="32" value="10"></label>
-                    <label class="form-field"><span>Spawn protection (blocks)</span><input type="number" value="0" disabled><small>Starts at 0. Change it later in Configuration.</small></label>
+                </div>
+                <div class="form-row" id="create-world-row">
+                    <label class="form-field"><span>World seed</span><input id="create-seed" type="text" maxlength="200" placeholder="Leave empty for a random seed"></label>
+                    <label class="form-field"><span>World type</span>
+                        <select id="create-world-type">
+                            <option value="minecraft:normal">Default (normal)</option>
+                            <option value="minecraft:flat">Superflat</option>
+                            <option value="minecraft:large_biomes">Large biomes</option>
+                            <option value="minecraft:amplified">Amplified</option>
+                            <option value="minecraft:single_biome_surface">Single biome</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="form-field create-world-import">
+                    <span>Import an existing world (optional)</span>
+                    <div class="upload-row">
+                        <button type="button" class="secondary-button" id="create-world-pick">Choose world folder…</button>
+                        <button type="button" class="secondary-button" id="create-world-clear" hidden>Clear</button>
+                        <span class="muted" id="create-world-name">No folder selected</span>
+                    </div>
+                    <input type="file" id="create-world-input" webkitdirectory directory multiple hidden>
+                    <small>Pick your world folder to reuse its terrain, seed, players and mobs. When a world is selected, the seed and world type above are ignored.</small>
                 </div>
                 <label class="form-check"><input id="create-whitelist" type="checkbox"><span>Enable whitelist</span></label>
             </div>
