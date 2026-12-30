@@ -1869,6 +1869,8 @@ function renderServerTab(
 
                 </div>
 
+                ${crossplayCardHtml(server)}
+                ${clientPackCardHtml(server)}
                 ${installCardHtml(server)}
 
                 ${dangerZoneHtml(server)}
@@ -1876,6 +1878,8 @@ function renderServerTab(
             </div>
         `;
 
+        refreshCrossplayCard(server.name);
+        refreshClientPackCard(server.name);
         refreshInstallCard(server.name);
 
         return;
@@ -5693,6 +5697,164 @@ function overviewExtrasHtml(server) {
 }
 
 
+function clientPackCardHtml(server) {
+    return serverTypeOf(server) === "minecraft"
+        ? '<div class="detail-panel" id="client-pack-card"><h3>Recommended client modpack</h3><p>Loading optional pack…</p></div>' : "";
+}
+
+async function refreshClientPackCard(name) {
+    const host = document.getElementById("client-pack-card");
+    if (!host) return;
+    try {
+        const info = await apiGet(serverApi(name, "/client-pack"));
+        if (!host.isConnected || state.currentServer !== name) return;
+        const list = (items) => items.length ? '<ul>' + items.map(item => '<li>' + escapeHtml(item) + '</li>').join("") + '</ul>' : '<p>None</p>';
+        const loader = info.present ? Object.entries(info.loader || {}).map(([key, ver]) => key + " " + ver).join(", ") || "No loader" : "";
+        const localLink = info.published ? window.location.origin + info.share_path : "";
+        let relayLink = "";
+        if (info.published) {
+            try {
+                const relay = await apiGet("/api/relay");
+                const address = relay.connected && relay.addresses && relay.addresses.panel;
+                if (address && /^[A-Za-z0-9.\-]+:\d+$/.test(address)) relayLink = "http://" + address + info.share_path;
+            } catch (_) {}
+        }
+        if (!host.isConnected || state.currentServer !== name) return;
+        host.innerHTML = '<h3>Recommended client modpack</h3>' +
+            '<p class="detail-panel-description">Offer an optional .mrpack with client mods, resourcepacks, keybinds and recommended settings. Nothing is installed on the game server; vanilla joining is unchanged.</p>' +
+            '<p>Export a client profile in Modrinth App or Prism Launcher as .mrpack. Select config and options.txt to include your settings. Remove private data first; do not export accounts, worlds, maps, logs or credentials.</p>' +
+            '<div class="form-field"><label for="cp-file">Import .mrpack (max 512 MiB)</label><input id="cp-file" type="file" accept=".mrpack"></div>' +
+            '<p><label><input id="cp-bundled" type="checkbox"> I have redistribution rights to every bundled JAR/resource/shader file (otherwise keep this off).</label></p>' +
+            '<button id="cp-import" type="button" class="secondary-button">Import as private draft</button>' +
+            (info.present ? '<hr><p><strong>' + escapeHtml(info.name) + ' • ' + escapeHtml(info.version) + '</strong> — Minecraft ' + escapeHtml(info.minecraft) + ' • ' + escapeHtml(loader) +
+                ' • ' + escapeHtml(formatBytes(info.size)) + '</p><p><strong>' + (info.published ? 'Published by private link' : 'Private draft / link disabled') + '</strong></p>' +
+                (!info.compatible ? '<p>Server version changed. Import a matching pack before sharing.</p>' : '') +
+                '<details><summary>Review files before sharing (' + info.download_files.length + ' downloads, ' + info.settings.length + ' settings, ' + info.bundled.length + ' bundled files)</summary>' +
+                '<p>Original download hosts: ' + escapeHtml((info.download_hosts || []).join(", ") || "None") + '</p><strong>Downloads</strong>' + list(info.download_files) +
+                '<strong>Settings</strong>' + list(info.settings) + '<strong>Bundled files</strong>' + list(info.bundled) + '</details>' +
+                '<p><small>Check the actual pack contents yourself. HostStick blocks obvious credential paths and suspicious config keys, but cannot prove that all files are private-data free, licensed, safe or compatible with vanilla servers.</small></p>' +
+                '<button type="button" id="cp-download" class="secondary-button">Download draft / export</button>' +
+                (info.published ? '<p>Player link (anyone holding it can download):</p>' +
+                    '<input id="cp-share" type="text" readonly value="' + escapeHtml(relayLink || localLink) + '" style="width:100%">' +
+                    '<p><small>' + (relayLink ? 'Uses your existing relay panel tunnel. The link can be passed to friends; the admin API still requires your panel password.' : 'This is a local/LAN link, not an Internet link unless your existing relay is already in use. Never forward the unprotected local panel port. You can also download the file and host it yourself.') + '</small></p>' +
+                    '<a id="cp-player" href="' + escapeHtml(info.share_path) + '" target="_blank" rel="noopener noreferrer">Open player page</a> ' +
+                    '<button type="button" id="cp-unpublish" class="secondary-button">Revoke link</button>'
+                : '<p><label><input type="checkbox" id="cp-reviewed"> I checked the files for private information and redistribution rights, and tested the client pack against the vanilla-compatible server.</label></p>' +
+                    '<button type="button" id="cp-publish" class="primary-button"' + (info.compatible ? '' : ' disabled') + '>Publish player link</button>') : '') +
+            '<p role="status" id="cp-message"></p>';
+        const msg = host.querySelector("#cp-message");
+        const action = async (button, work) => {
+            button.disabled = true;
+            msg.textContent = "Working…";
+            try { await work(); if (host.isConnected) await refreshClientPackCard(name); }
+            catch (error) { msg.textContent = errText(error); button.disabled = false; }
+        };
+        const importer = host.querySelector("#cp-import");
+        importer.onclick = () => {
+            const file = host.querySelector("#cp-file").files[0];
+            if (!file || !file.name.toLowerCase().endsWith(".mrpack")) { msg.textContent = "Choose a .mrpack file first."; return; }
+            if (info.published && !confirm("Importing a new draft revokes the existing player link. Continue?")) return;
+            action(importer, async () => {
+                const response = await fetch(serverApi(name, "/client-pack/upload") + "?allow_bundles=" +
+                    (host.querySelector("#cp-bundled").checked ? "1" : "0"), {
+                    method:"POST", headers:{"Content-Type":"application/x-modrinth-modpack+zip", ...authHeaders()}, body:file
+                });
+                let result = {};
+                try { result = await response.json(); } catch (_) {}
+                requireSession(response);
+                if (!response.ok) throw new Error(result.error || "Upload failed.");
+            });
+        };
+        const publish = host.querySelector("#cp-publish");
+        if (publish) publish.onclick = () => {
+            if (!host.querySelector("#cp-reviewed").checked) { msg.textContent = "Review and confirm the current client pack first."; return; }
+            action(publish, () => apiPost(serverApi(name, "/client-pack/publish"), {reviewed:true, sha256:info.sha256}));
+        };
+        const revoke = host.querySelector("#cp-unpublish");
+        if (revoke) revoke.onclick = () => action(revoke, () => apiPost(serverApi(name, "/client-pack/unpublish"), {}));
+        const download = host.querySelector("#cp-download");
+        if (download) download.onclick = async () => {
+            download.disabled = true;
+            msg.textContent = "Preparing download…";
+            try {
+                const response = await fetch(info.download_path, {headers:authHeaders(), cache:"no-store"});
+                requireSession(response);
+                if (!response.ok) throw new Error("Download failed.");
+                const objectURL = URL.createObjectURL(await response.blob());
+                const a = document.createElement("a");
+                a.href = objectURL; a.download = name + "-" + info.version + ".mrpack";
+                document.body.appendChild(a); a.click(); a.remove();
+                setTimeout(() => URL.revokeObjectURL(objectURL), 10000);
+                msg.textContent = "";
+            } catch (error) { msg.textContent = errText(error); }
+            finally { download.disabled = false; }
+        };
+    } catch (error) {
+        if (host.isConnected) host.textContent = "Client pack unavailable: " + errText(error);
+    }
+}
+
+
+function crossplayCardHtml(server) {
+    return serverTypeOf(server) === "minecraft"
+        ? '<div class="detail-panel" id="crossplay-card"></div>' : "";
+}
+
+async function refreshCrossplayCard(name, force = false) {
+    const host = document.getElementById("crossplay-card");
+    if (!host || (!force && host.dataset.dirty === "1")) return;
+    try {
+        const info = await apiGet(serverApi(name, "/crossplay"));
+        if (!host.isConnected || state.currentServer !== name || (!force && host.dataset.dirty === "1")) return;
+        const check = (v) => v ? " checked" : "";
+        const disabled = info.running || !info.supported ? " disabled" : "";
+        const modules = Object.entries(info.managed || {}).map(([k, v]) =>
+            escapeHtml(k + ": " + v.version + (v.version_type && v.version_type !== "release" ? " (" + v.version_type + " — prerelease/unknown stability)" : ""))).join(" · ");
+        const external = Object.entries(info.unmanaged || {}).filter(([, files]) => files.length)
+            .map(([k, files]) => escapeHtml(k + ": " + files.join(", ") + " (externally managed — not changed)")).join("<br>");
+        host.innerHTML = '<h3>Crossplay &amp; Java version compatibility</h3>' +
+            '<p class="detail-panel-description">Fabric (official Geyser / ViaFabric or ViaVersion for Fabric), Paper/Purpur/Spigot (Geyser-Spigot / ViaVersion). Bedrock clients connect on the chosen port; Java-account authentication remains enabled.</p>' +
+            (info.supported ? "" : '<p>Choose Fabric, Paper, Purpur or Spigot to use these options.</p>') +
+            (info.running ? '<p>Stop this server before changing settings.</p>' : '') +
+            (info.secure_access ? '<p>LAN access is OFF. Geyser stays on localhost; modern Bedrock networking requires LAN access for other devices.</p>' : '') +
+            '<p class="crossplay-option"><label><input id="crossplay-geyser" type="checkbox"' + check(info.geyser) + disabled + '> Geyser Bedrock crossplay</label></p>' +
+            '<p class="crossplay-option"><label><input id="crossplay-via" type="checkbox"' + check(info.via) + disabled + '> ViaVersion Java compatibility (newer clients)</label></p>' +
+            '<p class="crossplay-option"><label><input id="crossplay-auto" type="checkbox"' + check(info.auto_update) + disabled + '> Check for updates before server starts</label></p>' +
+            '<p class="crossplay-option"><label><input id="crossplay-prerelease" type="checkbox"' + check(info.allow_prerelease) + disabled + '> Allow beta/alpha releases (test builds only)</label></p>' +
+            '<p class="crossplay-port"><label>Bedrock TCP/UDP port: <input id="crossplay-port" type="number" min="1" max="65535" value="' + Number(info.port) + '"' + disabled + '></label></p>' +
+            '<p>Allow the selected UDP/TCP port in your firewall/router if access from outside your network is needed. No automatic port forwarding.</p>' +
+            (external ? '<p>' + external + '</p>' : '') +
+            (modules ? '<p>' + modules + '</p>' : '') +
+            (info.last_error ? '<p>Last update: ' + escapeHtml(info.last_error) + '</p>' : '') +
+            '<button type="button" class="primary-button" id="crossplay-save"' + disabled + '>Save / check now</button><span id="crossplay-message" role="status"></span>';
+        host.dataset.dirty = "0";
+        host.querySelectorAll("input").forEach(input => input.addEventListener("input", () => {host.dataset.dirty = "1";}));
+        const button = host.querySelector("#crossplay-save");
+        button.onclick = async () => {
+            button.disabled = true;
+            const msg = host.querySelector("#crossplay-message");
+            msg.textContent = " Checking official releases…";
+            try {
+                await apiPost(serverApi(name, "/crossplay"), {
+                    geyser: host.querySelector("#crossplay-geyser").checked,
+                    via: host.querySelector("#crossplay-via").checked,
+                    auto_update: host.querySelector("#crossplay-auto").checked,
+                    allow_prerelease: host.querySelector("#crossplay-prerelease").checked,
+                    port: Number(host.querySelector("#crossplay-port").value)
+                });
+                host.dataset.dirty = "0";
+                await refreshCrossplayCard(name, true);
+            } catch (error) {
+                msg.textContent = " " + error.message;
+                button.disabled = false;
+            }
+        };
+    } catch (error) {
+        host.textContent = "Crossplay settings unavailable: " + error.message;
+    }
+}
+
+
 function installCardHtml(server) {
     const entry = gameEntry(serverTypeOf(server)) || {};
 
@@ -6625,6 +6787,7 @@ function backupRowHtml(backup, options = {}) {
                     ${backup.description
                         ? ` • ${escapeHtml(backup.description)}`
                         : ""}
+                    ${backup.cloud?.status === "uploaded" ? " • ☁ Uploaded" : backup.cloud?.status === "failed" ? " • Cloud failed (local kept)" : backup.cloud?.status === "deferred" ? " • Cloud skipped (server running)" : ""}
                 </small>
             </div>
 
@@ -6656,6 +6819,9 @@ function backupRowHtml(backup, options = {}) {
                     </button>
                 `}
 
+                ${backup.cloud?.status === "uploaded" || !backup.confirmed_stopped ? "" : `<button class="secondary-button" type="button" data-cloud-upload="servers"
+                    data-cloud-server="${serverName}" data-cloud-file="${escapeHtml(backup.file || backup.id + ".zip")}">☁ Upload</button>`}
+
                 <button class="danger-button" type="button"
                     data-bk-action="delete"
                     data-bk-id="${id}"
@@ -6685,9 +6851,7 @@ function renderBackupsTab(server) {
 
             <p class="detail-panel-description">
                 Backups are saved to your chosen backup drive (see the Backups page); folder name in
-                backups/${escapeHtml(server.name)}. Automatic scheduled
-                backups are not available yet — create them manually
-                for now.
+                backups/${escapeHtml(server.name)}. Set automatic backups in Schedule. Cloud uploads only publish snapshots made with the server stopped.
             </p>
 
             <div class="bk-toolbar">
@@ -6802,13 +6966,15 @@ async function backupCreateFlow(name) {
             : "<p>This copies the server's files into a new backup.</p>",
         submit: async values => {
 
-            await apiPost(
+            const result = await apiPost(
                 serverApi(name, "/backups"),
                 {
                     description: values.description || "",
                     stop_running: Boolean(values.stop_running)
                 }
             );
+            if (["failed", "deferred"].includes(result.cloud?.status)) toast("Local backup saved, cloud upload not completed", result.cloud.message || "", "error");
+            else if (result.cloud?.status === "uploaded") toast("Cloud backup uploaded", name);
         }
     });
 
@@ -6923,6 +7089,7 @@ async function backupDeleteFlow(name, id) {
 
 async function renderBackupsPage() {
 
+    if (typeof loadCloudBackupSection === "function") loadCloudBackupSection();
     const container = $("backups-overview");
 
     if (!container) {
@@ -7751,7 +7918,7 @@ renderBackupsPage = async function () {
 /* ---------- Schedule page ---------- */
 
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const ACTION_LABELS = { restart: "Restart", stop: "Stop", start: "Start", backup: "Back up", command: "Run command" };
+const ACTION_LABELS = { restart: "Restart", stop: "Stop", start: "Start", backup: "Back up", "bedrock-backup": "Back up stopped Bedrock", command: "Run command" };
 const SCH = { data: null };
 
 function fmtIso(iso) {
@@ -7862,6 +8029,11 @@ function openTaskEditor(task) {
                 (t.servers.indexOf(server.name) >= 0 ? " checked" : "") + '><span>' + escapeHtml(server.name) + '</span></label>';
         }).join("") || '<span class="muted">No servers yet.</span>';
 
+        const bedrockChecks = ((SCH.data && SCH.data.bedrock_servers) || []).map(function (name) {
+            return '<label class="form-check"><input type="checkbox" name="bedrock-srv" value="' + escapeHtml(name) + '"' +
+                (t.servers.indexOf(name) >= 0 ? " checked" : "") + '><span>' + escapeHtml(name) + '</span></label>';
+        }).join("") || '<span class="muted">No Bedrock servers yet.</span>';
+
         const dayChecks = DAY_NAMES.map(function (label, index) {
             return '<label class="form-check sch-day"><input type="checkbox" name="day" value="' + index + '"' +
                 (t.days.indexOf(index) >= 0 ? " checked" : "") + '><span>' + label + '</span></label>';
@@ -7879,6 +8051,8 @@ function openTaskEditor(task) {
             escapeHtml(t.warn_seconds) + '"></label>' +
             '<label class="form-field"><span>Applies to</span><select name="scope">' + scopeOptions + '</select></label>' +
             '<div data-sch-for="servers" class="sch-servers">' + serverChecks + '</div>' +
+            '<div data-sch-for="bedrock-servers" class="sch-servers">' + bedrockChecks + '</div>' +
+            '<p class="muted" data-sch-for="bedrock-note">Cloud uploads require a stopped-server snapshot. HostStick will not interrupt players. A running Bedrock server is skipped; a running Java server only gets a local live backup.</p>' +
             '<div class="form-field" data-sch-for="days"><span>Days</span><div class="sch-days">' + dayChecks + '</div></div>' +
             '<label class="form-check"><input type="checkbox" name="enabled"' + (t.enabled ? " checked" : "") + '><span>Enabled</span></label>' +
             '<div class="form-error hidden"></div>' +
@@ -7891,10 +8065,16 @@ function openTaskEditor(task) {
 
         function sync() {
             const action = form.elements["action"].value;
+            const bedrock = action === "bedrock-backup";
+            const included = form.elements["scope"].querySelector('option[value="included"]');
+            included.disabled = bedrock;
+            if (bedrock && form.elements["scope"].value === "included") form.elements["scope"].value = "all";
             const scope = form.elements["scope"].value;
             backdrop.querySelector('[data-sch-for="command"]').classList.toggle("sb-hidden", action !== "command");
             backdrop.querySelector('[data-sch-for="warn"]').classList.toggle("sb-hidden", action !== "restart" && action !== "stop");
-            backdrop.querySelector('[data-sch-for="servers"]').classList.toggle("sb-hidden", scope !== "selected");
+            backdrop.querySelector('[data-sch-for="servers"]').classList.toggle("sb-hidden", bedrock || scope !== "selected");
+            backdrop.querySelector('[data-sch-for="bedrock-servers"]').classList.toggle("sb-hidden", !bedrock || scope !== "selected");
+            backdrop.querySelector('[data-sch-for="bedrock-note"]').classList.toggle("sb-hidden", !bedrock && action !== "backup");
             const startup = form.elements["trigger"].value === "startup";
             backdrop.querySelector('[data-sch-for="time"]').classList.toggle("sb-hidden", startup);
             backdrop.querySelector('[data-sch-for="days"]').classList.toggle("sb-hidden", startup);
@@ -7913,7 +8093,8 @@ function openTaskEditor(task) {
         form.addEventListener("submit", async function (event) {
             event.preventDefault();
             const days = Array.from(form.querySelectorAll('input[name="day"]:checked')).map(function (el) { return parseInt(el.value, 10); });
-            const servers = Array.from(form.querySelectorAll('input[name="srv"]:checked')).map(function (el) { return el.value; });
+            const serverSelector = form.elements["action"].value === "bedrock-backup" ? 'input[name="bedrock-srv"]:checked' : 'input[name="srv"]:checked';
+            const servers = Array.from(form.querySelectorAll(serverSelector)).map(function (el) { return el.value; });
             const payload = {
                 name: form.elements["name"].value,
                 action: form.elements["action"].value,
