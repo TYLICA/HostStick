@@ -1,5 +1,7 @@
 # HostStick MultiServer 1.1.2 – Alpha 3
 
+> In Alpha 4 zijn de back-upfuncties uitgebreid: zie README-HostStick-Alpha4-NL.md en de bijgewerkte README-Cloud-Backups-NL.md.
+
 Dit is een zelfstandige testversie. Alpha 2 (Minecraft Java/Geyser/Via, native Bedrock en Assetto Corsa met raceweekend/hotlap) blijft aanwezig. De main-branch van de upstream-fork is ongewijzigd.
 
 ## Starten en upgraden
