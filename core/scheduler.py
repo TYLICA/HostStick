@@ -14,6 +14,7 @@ import time
 import uuid
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_DIR = ROOT / "config"
@@ -24,7 +25,7 @@ HISTORY_LIMIT = 60
 TICK_SECONDS = 10
 MAX_WARN_SECONDS = 600
 
-ACTIONS = ("restart", "stop", "start", "backup", "command")
+ACTIONS = ("restart", "stop", "start", "backup", "bedrock-backup", "command")
 SCOPES = ("included", "all", "selected")
 
 TIME_PATTERN = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
@@ -48,6 +49,7 @@ DEFAULT_TASKS = [
 SUGGESTIONS = [
     {"label": "Restart servers", "action": "restart", "command": ""},
     {"label": "Create a backup", "action": "backup", "command": ""},
+    {"label": "Back up stopped Bedrock servers", "action": "bedrock-backup", "command": ""},
     {"label": "Stop servers", "action": "stop", "command": ""},
     {"label": "Start servers", "action": "start", "command": ""},
     {"label": "Save the world", "action": "command", "command": "save-all"},
@@ -139,6 +141,7 @@ class Scheduler:
             "suggestions": SUGGESTIONS,
             "server_time": now.isoformat(timespec="seconds"),
             "timezone": now.tzname() or "",
+            "bedrock_servers": [s.name for s in self._bedrock_targets()],
         }
 
     def create(self, data):
@@ -240,6 +243,8 @@ class Scheduler:
             raise ValueError("Unknown task action: " + action)
 
         scope = str(pick("scope", "included")).strip().lower()
+        if action == "bedrock-backup" and scope == "included":
+            scope = "all"
 
         if scope not in SCOPES:
             raise ValueError("Unknown task scope: " + scope)
@@ -419,7 +424,18 @@ class Scheduler:
 
     # -- running -----------------------------------------------------------
 
+    def _bedrock_targets(self):
+        try:
+            return [SimpleNamespace(name=s["name"]) for s in self.api.bedrock.overview()["servers"]]
+        except (AttributeError, OSError, ValueError):
+            return []
+
     def _targets(self, task):
+        if task.get("action") == "bedrock-backup":
+            servers = self._bedrock_targets()
+            if task.get("scope") == "selected":
+                return [s for s in servers if s.name in set(task.get("servers") or [])]
+            return servers
         try:
             servers = self.api.server_manager.list_servers()
         except Exception:
@@ -533,6 +549,13 @@ class Scheduler:
 
         controller = self.api.controller
         action = task.get("action")
+        if action == "bedrock-backup":
+            if self.api.bedrock.running(name):
+                return {"server": name, "ok": False, "message": "Skipped: Bedrock is running. Stop it first for a consistent backup."}
+            backup = self.api.bedrock.backup(name)
+            cloud = backup.get("cloud", {})
+            return {"server": name, "ok": cloud.get("status") != "failed",
+                    "message": "Backup " + str(backup.get("backup")) + " created. " + cloud.get("message", "")}
         state = controller.status(name)["state"]
 
         if action == "restart":
@@ -562,10 +585,11 @@ class Scheduler:
                 description="Scheduled: " + str(task.get("name")),
                 stop_running=False,
             )
+            cloud = backup.get("cloud", {})
             return {
                 "server": name,
-                "ok": True,
-                "message": "Backup " + str(backup.get("id")) + " created.",
+                "ok": cloud.get("status") not in {"failed","deferred"},
+                "message": "Backup " + str(backup.get("id")) + " created. " + cloud.get("message", ""),
             }
 
         if action == "command":

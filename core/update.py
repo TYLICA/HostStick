@@ -31,7 +31,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 # The running HostStick version.
-VERSION = "1.1.2"
+VERSION = "1.1.2-ac-alpha2"
 
 # HostStick's public repository — the panel's update button reads its Releases.
 GITHUB_REPO = "dancrafthero/HostStick"
@@ -132,29 +132,12 @@ def check():
         "error": "",
     }
 
-    try:
-        data = _manifest()
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            # No releases published yet — nothing to install.
-            return result
-        result["error"] = (
-            f"Could not reach the HostStick update server (HTTP {error.code})."
-        )
-        return result
-    except Exception as error:  # network / DNS / JSON
-        result["error"] = (
-            "Could not reach the HostStick update server "
-            f"({error.__class__.__name__})."
-        )
-        return result
-
-    latest = str(data.get("version", "")).strip()
-    result["latest"] = latest or None
-    result["notes"] = data.get("notes", "")
-    result["url"] = data.get("url", "")
-    result["update_available"] = bool(latest) and is_newer(latest, VERSION)
+    # This test edition includes local integration files. An upstream-only ZIP
+    # would overwrite them, so use a separately built HostStick AC update.
+    result["source"] = "hoststick-ac-test"
+    result["notes"] = "Upstream-only updates are disabled in this custom alpha."
     return result
+
 
 
 def _download(url, destination):

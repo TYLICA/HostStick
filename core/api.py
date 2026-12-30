@@ -78,6 +78,13 @@ except ImportError:
     from system import get_system_info
 
 
+from core.crossplay import CrossplayManager
+from core.assetto import AssettoManager
+
+from core.bedrock import BedrockManager
+from core.clientpack import ClientPackManager, MAX_PACK_BYTES
+from core.cloud_backups import CloudBackupManager
+
 API_VERSION = "1"
 
 # Remote-login brute-force protection. Internet traffic reaches the gated
@@ -232,7 +239,11 @@ def write_panel_prefs(updates):
 class HostStickAPI:
 
     def __init__(self):
+        self.assetto = AssettoManager()
+        self.cloud_backups = CloudBackupManager()
+        self.bedrock = BedrockManager(cloud=self.cloud_backups)
         self.server_manager = ServerManager()
+        self.client_pack = ClientPackManager(self.server_manager)
         self.controller = ServerController()
         self.minecraft = MinecraftManager()
         self.paper = PaperManager()
@@ -245,10 +256,13 @@ class HostStickAPI:
         self._software_queues = {}
         self._software_jobs_lock = threading.Lock()
         self.modrinth = ModrinthManager(self.server_manager, self.controller)
+        self.crossplay = CrossplayManager(self.server_manager, self.controller, self.modrinth)
+        self.controller.pre_start_hooks.append(self.crossplay.before_start)
         self.files = ServerFileManager(self.server_manager)
         self.backups = BackupManager(
             self.server_manager,
             self.controller,
+            cloud=self.cloud_backups,
         )
         self.settings = MinecraftSettings(
             self.server_manager,
@@ -1861,6 +1875,13 @@ class HostStickAPI:
             return {"success": True, "already": True}
 
         self._shutting_down = True
+        # Do not destroy the control process if a native Bedrock world could
+        # not be saved and stopped. Keep its stdin/console alive for retry.
+        try:
+            self.bedrock.shutdown(strict=True)
+        except (OSError, ValueError) as error:
+            self._shutting_down = False
+            return {"success": False, "error": str(error)}
 
         # Stop the tunnel agent as the panel goes down.
         try:
@@ -1933,6 +1954,9 @@ class HostStickAPI:
                     + (format % args)
                 )
 
+                # Avoid writing bearer player-share tokens into HTTP logs.
+                if self.path.startswith("/client-pack/"):
+                    line = "[HostStick HTTP] client pack request"
                 try:
                     print(line)
 
@@ -2067,6 +2091,50 @@ class HostStickAPI:
                             break
                         self.wfile.write(chunk)
 
+            def serve_client_pack_download(self, handle, filename):
+                # The manager opened this exact release under its lock.
+                with handle:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/x-modrinth-modpack+zip")
+                    self.send_header("Content-Length", str(os.fstat(handle.fileno()).st_size))
+                    self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Referrer-Policy", "no-referrer")
+                    self.end_headers()
+                    while True:
+                        chunk = handle.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+
+            def serve_public_client_pack(self, path):
+                # Only this strict token-addressed route bypasses remote
+                # authentication. It cannot reach the panel or arbitrary files.
+                try:
+                    parts = path.split("/")
+                    if len(parts) != 5 or parts[4] not in ("", "download"):
+                        raise FileNotFoundError()
+                    handle, filename, info = api.client_pack.open_public(parts[2], parts[3])
+                except (FileNotFoundError, ValueError, OSError):
+                    self.send_error_json("Pack unavailable.", 404)
+                    return
+                if parts[4] == "download":
+                    self.serve_client_pack_download(handle, filename)
+                    return
+                with handle:
+                    body = api.client_pack.player_page(info)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+                self.end_headers()
+                self.wfile.write(body)
+
             def send_icon(self, data):
                 """Serve a server-icon.png image."""
 
@@ -2145,6 +2213,14 @@ class HostStickAPI:
                 self.send_error_json(
                     "Remote access requires the panel password.", 401
                 )
+                return False
+
+            def require_cloud_admin(self):
+                if remote and self._remote_authed():
+                    return True
+                if not remote and self.client_address[0] in ("127.0.0.1", "::1"):
+                    return True
+                self.send_error_json("Cloud backup settings are only available on the HostStick computer or authenticated remote panel.", 403)
                 return False
 
             def send_json_cookie(self, data, cookie=None, status=200):
@@ -2325,6 +2401,10 @@ class HostStickAPI:
 
                 try:
 
+                    if path.startswith("/client-pack/"):
+                        self.serve_public_client_pack(path)
+                        return
+
                     # Panel routes (SPA). The HTML shell is served to anyone;
                     # the data API is what is gated (via a per-tab token).
                     if not path.startswith("/api"):
@@ -2348,6 +2428,38 @@ class HostStickAPI:
 
                     # Access-control hook (open on LAN in this build).
                     if not self.require_auth():
+                        return
+
+                    if path == "/api/assetto":
+                        self.send_json(api.assetto.overview())
+                        return
+                    if path == "/api/assetto/server":
+                        self.send_json(api.assetto.get(query.get("name", [""])[0], include_content=query.get("lite", ["0"])[0] != "1"))
+                        return
+                    if path == "/api/assetto/map":
+                        self.send_icon(api.assetto.map_bytes(query.get("name", [""])[0]))
+                        return
+                    if path == "/api/assetto/challenge":
+                        self.send_json(api.assetto.challenge_board(query.get("name", [""])[0], query.get("event", [""])[0], query.get("car", [""])[0]))
+                        return
+                    if path == "/api/assetto/pace":
+                        self.send_json(api.assetto.pace(query.get("name", [""])[0], query.get("session", [""])[0]))
+                        return
+                    if path == "/api/assetto/history":
+                        self.send_json(api.assetto.history(query.get("name", [""])[0]))
+                        return
+                    if path == "/api/assetto/log":
+                        self.send_json({"log": api.assetto.log(query.get("name", [""])[0])})
+                        return
+
+                    if path == "/api/bedrock":
+                        self.send_json(api.bedrock.overview())
+                        return
+                    if path == "/api/bedrock/server":
+                        self.send_json(api.bedrock.get(query.get("name", [""])[0]))
+                        return
+                    if path == "/api/bedrock/log":
+                        self.send_json({"log": api.bedrock.log(query.get("name", [""])[0])})
                         return
 
                     if path == "/api/relay":
@@ -2386,6 +2498,11 @@ class HostStickAPI:
                         self.send_json(
                             api.get_servers()
                         )
+                        return
+
+                    if path == "/api/cloud-backups":
+                        if self.require_cloud_admin():
+                            self.send_json(api.cloud_backups.snapshot())
                         return
 
                     if path == "/api/backups":
@@ -2437,6 +2554,18 @@ class HostStickAPI:
 
                         if action == "icon":
                             self.send_icon(api.get_server_icon(name))
+                            return
+
+                        if action == "client-pack":
+                            if len(parts) == 2:
+                                self.send_json(api.client_pack.status(name))
+                                return
+                            if len(parts) == 3 and parts[2] == "download":
+                                self.serve_client_pack_download(*api.client_pack.open_admin(name))
+                                return
+
+                        if action == "crossplay" and len(parts) == 2:
+                            self.send_json(api.crossplay.status(name))
                             return
 
                         if action == "mods":
@@ -2800,6 +2929,75 @@ class HostStickAPI:
                     if not self.require_auth():
                         return
 
+                    if path in ("/api/cloud-backups", "/api/cloud-backups/test", "/api/cloud-backups/upload"):
+                        if not self.require_cloud_admin():
+                            return
+                        if int(self.headers.get("Content-Length", "0")) > 8192:
+                            raise ValueError("Request too large")
+                        data = self.read_json()
+                        if not isinstance(data, dict):
+                            raise ValueError("Expected configuration object")
+                        if path == "/api/cloud-backups":
+                            result = api.cloud_backups.configure(data)
+                        elif path.endswith("/test"):
+                            result = api.cloud_backups.test_connection()
+                        elif data.get("kind") == "servers":
+                            result = api.backups.upload_backup(data.get("server", ""), data.get("file", ""))
+                        elif data.get("kind") == "bedrock":
+                            result = api.bedrock.upload_backup(data.get("server", ""), data.get("file", ""))
+                        else:
+                            raise ValueError("Unknown backup type")
+                        self.send_json(result)
+                        return
+
+                    if path.startswith("/api/assetto/"):
+                        if int(self.headers.get("Content-Length", "0")) > 65536:
+                            raise ValueError("Request too large")
+                        data = self.read_json()
+                        if not isinstance(data, dict):
+                            raise ValueError("Expected configuration object")
+                        name = data.get("name", "")
+                        action = path.removeprefix("/api/assetto/")
+                        if action in ("create", "save"):
+                            result = api.assetto.save(name, data.get("config", {}), create=action == "create")
+                        elif action == "start":
+                            result = api.assetto.start(name)
+                        elif action == "stop":
+                            result = api.assetto.stop(name)
+                        elif action == "challenge-new":
+                            result = api.assetto.new_challenge(name)
+                        elif action == "challenge-close":
+                            result = api.assetto.close_challenge(name)
+                        else:
+                            self.send_error_json("Unknown Assetto Corsa action", 404)
+                            return
+                        self.send_json(result)
+                        return
+
+                    if path.startswith("/api/bedrock/"):
+                        if int(self.headers.get("Content-Length", "0")) > 65536:
+                            raise ValueError("Request too large")
+                        data = self.read_json()
+                        if not isinstance(data, dict):
+                            raise ValueError("Expected configuration object")
+                        name = data.get("name", "")
+                        action = path.removeprefix("/api/bedrock/")
+                        if action in ("create", "save"):
+                            result = api.bedrock.save(name, data.get("config", {}), create=action == "create")
+                        elif action == "start":
+                            result = api.bedrock.start(name)
+                        elif action == "stop":
+                            result = api.bedrock.stop(name)
+                        elif action == "console":
+                            result = api.bedrock.console(name, data.get("command", ""))
+                        elif action == "backup":
+                            result = api.bedrock.backup(name)
+                        else:
+                            self.send_error_json("Unknown Bedrock action", 404)
+                            return
+                        self.send_json(result)
+                        return
+
                     if path == "/api/relay/connect":
                         self.send_json(api.relay_connect(self.read_json()))
                         return
@@ -2853,6 +3051,18 @@ class HostStickAPI:
                         return
 
                     upload_parts = self.server_route(path)
+
+                    if upload_parts is not None and len(upload_parts) == 3 and upload_parts[1:] == ["client-pack", "upload"]:
+                        try:
+                            length = int(self.headers.get("Content-Length", "0"))
+                        except ValueError:
+                            length = 0
+                        if not 0 < length <= MAX_PACK_BYTES:
+                            self.close_connection = True
+                            raise ValueError("Upload a .mrpack between 1 byte and 512 MiB.")
+                        self.send_json(api.client_pack.upload(upload_parts[0], self.rfile, length,
+                            allow_bundles=query.get("allow_bundles", ["0"])[0] == "1"), status=201)
+                        return
 
                     if (
                         upload_parts is not None
@@ -3040,6 +3250,20 @@ class HostStickAPI:
 
                         name = parts[0]
                         action = parts[1]
+
+                        if action == "client-pack" and len(parts) == 3:
+                            if not isinstance(data, dict):
+                                raise ValueError("Expected configuration object.")
+                            if parts[2] == "publish":
+                                self.send_json(api.client_pack.publish(name, data.get("reviewed"), data.get("sha256")))
+                                return
+                            if parts[2] == "unpublish":
+                                self.send_json(api.client_pack.unpublish(name))
+                                return
+
+                        if action == "crossplay" and len(parts) == 2:
+                            self.send_json(api.crossplay.configure(name, data))
+                            return
 
                         if action == "mods":
                             if len(parts) != 3:
@@ -3403,7 +3627,9 @@ def run_server(
         pass
     finally:
         server.server_close()
+        api.bedrock.shutdown()
         api.scheduler.stop()
+        api.assetto.shutdown()
         try:
             relay_stop.set()
         except Exception:

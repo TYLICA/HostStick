@@ -5,6 +5,8 @@ import shutil
 import tempfile
 import time
 import zipfile
+import uuid
+from contextlib import nullcontext
 from pathlib import Path
 
 try:
@@ -20,9 +22,10 @@ SERVERS_DIR = ROOT / "servers"
 class BackupManager:
     FORMAT_VERSION = 1
 
-    def __init__(self, server_manager, controller=None):
+    def __init__(self, server_manager, controller=None, cloud=None):
         self.server_manager = server_manager
         self.controller = controller
+        self.cloud = cloud
         backups_root().mkdir(parents=True, exist_ok=True)
 
     def _server(self, name):
@@ -63,7 +66,7 @@ class BackupManager:
         return archive.with_suffix(".json")
 
     def _timestamp_id(self):
-        return time.strftime("%Y%m%d-%H%M%S", time.localtime()) + f"-{int(time.time() * 1000) % 1000:03d}"
+        return time.strftime("%Y%m%d-%H%M%S", time.localtime()) + f"-{int(time.time() * 1000) % 1000:03d}-" + uuid.uuid4().hex[:8]
 
     def list_backups(self, name=None):
         directories = [self._backup_dir(name)] if name is not None else [p for p in backups_root().iterdir() if p.is_dir()]
@@ -89,31 +92,50 @@ class BackupManager:
                     "format_version": metadata.get("format_version", self.FORMAT_VERSION),
                     "file_count": metadata.get("file_count"),
                     "description": metadata.get("description", ""),
+                    "confirmed_stopped": metadata.get("confirmed_stopped", False),
+                    "cloud": self.cloud.last_result("servers", directory.name, archive.name) if self.cloud else {"status": "not_uploaded"},
                 })
         results.sort(key=lambda item: item["created_at"], reverse=True)
         return results
 
     def create_backup(self, name, description="", stop_running=False):
+        guard = getattr(self.controller, "backup_guard", lambda _: nullcontext())
+        with guard(name):
+            result = self._create_local_backup(name, description, stop_running)
+        # Release the guard before the upload. A scheduled or manual game
+        # start no longer waits for cloud traffic after ZIP finalization.
+        archive = Path(result["path"])
+        try:
+            if self.cloud and self.cloud.settings()["enabled"] and not result["confirmed_stopped"]:
+                result["cloud"] = self.cloud.record_deferred("servers", name, archive)
+            else:
+                result["cloud"] = self.cloud.upload("servers", name, archive) if self.cloud else {"status": "disabled"}
+        except (RuntimeError, OSError, ValueError):
+            result["cloud"] = {"status": "failed", "message": "Cloud upload was not confirmed. The local backup was kept."}
+        return result
+
+    def _create_local_backup(self, name, description="", stop_running=False):
         server = self._server(name)
         root = self._server_root(name)
         if not root.exists():
             raise FileNotFoundError(f"Server directory does not exist: {root}")
 
-        running = False
+        # Cloud only publishes snapshots whose server is confirmed stopped.
+        # Existing manual/scheduled live local backups remain available, but
+        # are not advertised or uploaded as consistent cloud snapshots.
+        state = "UNKNOWN"
         if self.controller is not None:
-            try:
-                running = self.controller.status(name)["state"] == "RUNNING"
-            except Exception:
-                running = False
-
+            try: state = self.controller.status(name)["state"]
+            except Exception: pass
+        running = state == "RUNNING"
         if running and stop_running:
             self.controller.stop(name)
-            running = False
+            state = self.controller.status(name)["state"]
+            running = state == "RUNNING"
         elif running and server.server_type == "minecraft":
-            try:
-                self.controller.management_save(name)
-            except Exception:
-                pass
+            try: self.controller.management_save(name)
+            except Exception: pass
+        confirmed_stopped = state == "STOPPED"
 
         backup_id = self._timestamp_id()
         directory = self._backup_dir(name)
@@ -122,8 +144,10 @@ class BackupManager:
         created_at = time.time()
         file_count = 0
 
+        temporary_archive = archive.with_suffix(".tmp")
+        options = self.cloud.zip_options() if self.cloud else {"compression": zipfile.ZIP_DEFLATED, "compresslevel": 9, "allowZip64": True}
         try:
-            with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
+            with zipfile.ZipFile(temporary_archive, "w", **options) as zf:
                 for path in root.rglob("*"):
                     if path.is_symlink() or path.is_dir():
                         continue
@@ -139,6 +163,10 @@ class BackupManager:
                     "description": str(description or ""),
                 }, indent=2))
 
+            temporary_archive.replace(archive)
+            if confirmed_stopped:
+                try: confirmed_stopped = self.controller.status(name)["state"] == "STOPPED"
+                except Exception: confirmed_stopped = False
             metadata = {
                 "format_version": self.FORMAT_VERSION,
                 "id": backup_id,
@@ -150,10 +178,11 @@ class BackupManager:
                 "description": str(description or ""),
                 "file_count": file_count,
                 "archive": archive.name,
+                "confirmed_stopped": confirmed_stopped,
             }
             metadata_file.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
         except Exception:
-            for path in (archive, metadata_file):
+            for path in (temporary_archive, archive, metadata_file):
                 try:
                     path.unlink()
                 except OSError:
@@ -161,6 +190,18 @@ class BackupManager:
             raise
 
         return {**metadata, "size_bytes": archive.stat().st_size, "path": str(archive)}
+
+    def upload_backup(self, name, backup_id):
+        if not self.cloud:
+            raise ValueError("Cloud backups are unavailable.")
+        archive = self._backup_path(name, backup_id)
+        try:
+            metadata = json.loads(self._metadata_path(archive).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            metadata = {}
+        if not metadata.get("confirmed_stopped", False):
+            raise ValueError("This backup was not verified as a stopped-server snapshot. Create a new backup with the server stopped.")
+        return self.cloud.upload("servers", name, archive, manual=True)
 
     def _validate_member(self, member):
         name = member.filename.replace("\\", "/")

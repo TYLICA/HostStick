@@ -19,8 +19,11 @@ class ServerController:
         self.processes = ProcessManager()
         self.runtime = RuntimeManager()
         self.ports = PortManager(self.servers)
+        self._operation_lock = threading.Lock()
+        self._server_operation_locks = {}
 
         # Callables run as hook(name, process, log_file) after a server starts.
+        self.pre_start_hooks = []
         self.post_start_hooks = []
 
     # ---------------------------------------------------------
@@ -29,6 +32,13 @@ class ServerController:
 
     def get_server(self, name):
         return self.servers.load_server(name)
+
+    def backup_guard(self, name):
+        # A local backup holds this only while building the ZIP. Both
+        # start and stop share it, so a scheduled start cannot open world
+        # files midway through a confirmed offline snapshot.
+        with self._operation_lock:
+            return self._server_operation_locks.setdefault(name, threading.RLock())
 
     # ---------------------------------------------------------
     # Memory
@@ -444,6 +454,10 @@ class ServerController:
     # ---------------------------------------------------------
 
     def start(self, name):
+        with self.backup_guard(name):
+            return self._start_unlocked(name)
+
+    def _start_unlocked(self, name):
         server = self.get_server(name)
 
         current = self.status(name)
@@ -490,6 +504,9 @@ class ServerController:
             server,
             adapter
         )
+
+        for hook in list(self.pre_start_hooks):
+            hook(server)
 
         adapter.prepare()
 
@@ -597,6 +614,10 @@ class ServerController:
     # ---------------------------------------------------------
 
     def stop(self, name, timeout=30):
+        with self.backup_guard(name):
+            return self._stop_unlocked(name, timeout)
+
+    def _stop_unlocked(self, name, timeout=30):
         server = self.get_server(name)
 
         current = self.status(name)

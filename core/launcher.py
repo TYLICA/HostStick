@@ -631,19 +631,26 @@ def stop():
 
         try:
 
-            panel_request(
+            result = panel_request(
                 state,
                 "POST",
                 "/api/hoststick/shutdown",
                 {},
                 timeout=STOP_TIMEOUT_SECONDS
             )
+            if not result.get("success", False):
+                print("  Stop not confirmed: " + str(result.get("error", "Unknown error")))
+                print("  Keep the drive connected and retry stopping from the panel.")
+                return 1
 
         except Exception as error:
 
             print(
                 f"  Panel stop request failed: {error}"
             )
+            if read_panel_state() is not None:
+                print("  Keep the drive connected; stop the servers from the panel first.")
+                return 1
 
     else:
 
@@ -671,50 +678,8 @@ def stop():
 
     if state is not None:
 
-        print(
-            "  Panel is still running; attempting to stop it directly."
-        )
-
-        pid = state.get("pid")
-
-        if pid:
-
-            try:
-
-                compat.terminate_pid(
-                    pid
-                )
-
-            except Exception:
-
-                pass
-
-            compat.wait_for_exit(
-                pid,
-                10
-            )
-
-            if compat.pid_alive(pid):
-
-                try:
-
-                    compat.terminate_pid(
-                        pid,
-                        force=True
-                    )
-
-                except Exception:
-
-                    pass
-
-                compat.wait_for_exit(
-                    pid,
-                    5
-                )
-
-            remove_panel_state(
-                only_if_pid=pid
-            )
+        print("  Panel has not finished shutting down. Avoid unplugging the drive; retry from the panel.")
+        return 1
 
     # Rathole remote tunnel removed.
     return_code = 0
