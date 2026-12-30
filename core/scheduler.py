@@ -554,7 +554,7 @@ class Scheduler:
                 return {"server": name, "ok": False, "message": "Skipped: Bedrock is running. Stop it first for a consistent backup."}
             backup = self.api.bedrock.backup(name)
             cloud = backup.get("cloud", {})
-            return {"server": name, "ok": cloud.get("status") != "failed",
+            return {"server": name, "ok": cloud.get("status") not in {"failed","partial"},
                     "message": "Backup " + str(backup.get("backup")) + " created. " + cloud.get("message", "")}
         state = controller.status(name)["state"]
 
@@ -588,7 +588,7 @@ class Scheduler:
             cloud = backup.get("cloud", {})
             return {
                 "server": name,
-                "ok": cloud.get("status") not in {"failed","deferred"},
+                "ok": cloud.get("status") not in {"failed","partial","deferred"},
                 "message": "Backup " + str(backup.get("id")) + " created. " + cloud.get("message", ""),
             }
 

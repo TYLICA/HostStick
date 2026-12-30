@@ -2929,7 +2929,8 @@ class HostStickAPI:
                     if not self.require_auth():
                         return
 
-                    if path in ("/api/cloud-backups", "/api/cloud-backups/test", "/api/cloud-backups/upload"):
+                    if path in ("/api/cloud-backups", "/api/cloud-backups/test", "/api/cloud-backups/upload",
+                                "/api/cloud-backups/init", "/api/cloud-backups/snapshots", "/api/cloud-backups/recover"):
                         if not self.require_cloud_admin():
                             return
                         if int(self.headers.get("Content-Length", "0")) > 8192:
@@ -2940,7 +2941,21 @@ class HostStickAPI:
                         if path == "/api/cloud-backups":
                             result = api.cloud_backups.configure(data)
                         elif path.endswith("/test"):
-                            result = api.cloud_backups.test_connection()
+                            result = api.cloud_backups.test_connection(data.get("target_id"))
+                        elif path.endswith("/init"):
+                            result = api.cloud_backups.initialize(data.get("target_id"))
+                        elif path.endswith("/snapshots"):
+                            result = api.cloud_backups.list_snapshots(data.get("target_id"))
+                        elif path.endswith("/recover"):
+                            def local_destination(kind, name):
+                                if kind == "servers":
+                                    api.server_manager.load_server(name)
+                                    return api.backups._backup_dir(name)
+                                folder = api.bedrock.directory(name) / "backups"
+                                if folder.is_symlink():
+                                    raise ValueError("Invalid Bedrock backup directory.")
+                                return folder
+                            result = api.cloud_backups.recover(data.get("target_id"), data.get("snapshot_id"), local_destination)
                         elif data.get("kind") == "servers":
                             result = api.backups.upload_backup(data.get("server", ""), data.get("file", ""))
                         elif data.get("kind") == "bedrock":
