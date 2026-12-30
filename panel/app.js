@@ -6787,7 +6787,7 @@ function backupRowHtml(backup, options = {}) {
                     ${backup.description
                         ? ` • ${escapeHtml(backup.description)}`
                         : ""}
-                    ${backup.cloud?.status === "uploaded" ? " • ☁ Uploaded" : backup.cloud?.status === "failed" ? " • Cloud failed (local kept)" : backup.cloud?.status === "deferred" ? " • Cloud skipped (server running)" : ""}
+                    ${backup.cloud?.status === "uploaded" ? " • ☁ Uploaded" : backup.cloud?.status === "partial" ? " • Some destinations failed (local kept)" : backup.cloud?.status === "failed" ? " • Cloud failed (local kept)" : backup.cloud?.status === "deferred" ? " • Cloud skipped (server running)" : ""}
                 </small>
             </div>
 
@@ -6819,7 +6819,7 @@ function backupRowHtml(backup, options = {}) {
                     </button>
                 `}
 
-                ${backup.cloud?.status === "uploaded" || !backup.confirmed_stopped ? "" : `<button class="secondary-button" type="button" data-cloud-upload="servers"
+                ${!backup.confirmed_stopped ? "" : `<button class="secondary-button" type="button" data-cloud-upload="servers"
                     data-cloud-server="${serverName}" data-cloud-file="${escapeHtml(backup.file || backup.id + ".zip")}">☁ Upload</button>`}
 
                 <button class="danger-button" type="button"
@@ -6973,7 +6973,7 @@ async function backupCreateFlow(name) {
                     stop_running: Boolean(values.stop_running)
                 }
             );
-            if (["failed", "deferred"].includes(result.cloud?.status)) toast("Local backup saved, cloud upload not completed", result.cloud.message || "", "error");
+            if (["failed", "partial", "deferred"].includes(result.cloud?.status)) toast("Local backup saved, cloud upload not completed", result.cloud.message || "", "error");
             else if (result.cloud?.status === "uploaded") toast("Cloud backup uploaded", name);
         }
     });
