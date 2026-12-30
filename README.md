@@ -61,6 +61,20 @@ Local players can join on the LAN. For remote players, the original project supp
 
 ## Playit.gg (Minecraft Java)
 
+### Portable agent (experimental)
+
+In the local HostStick panel, open a Java server, choose **PLAYIT.GG > Portable setup > Connect & publish this server**. HostStick downloads the official Playit v2.1.1 daemon for Windows x64/x86 or Linux x64/arm64 and verifies its pinned SHA-256. It runs from `runtime/playit/` using private stdin/stdout IPC, without a Windows service or an exposed management socket.
+
+Open the displayed Playit claim link, sign in to your existing Playit account **on playit.gg**, and approve this dedicated self-managed agent. Keep the dialog open; when the daemon is ready, HostStick requests one Minecraft Java tunnel for this server's actual game port (64005+), with local IP 127.0.0.1. It retrieves and saves the assigned player address automatically; existing external Playit tunnels are not repurposed. Account verification, agent/tunnel limits and Playit availability still apply; HostStick does not purchase allocations or bypass provider limits. If automatic creation is rejected, use the manual external-tunnel option below.
+
+HostStick stores **only the agent key**, not your Playit account password. The official daemon writes its key to `runtime/playit/agent.key`. This folder is private: never publish it, copy it into server backups, or share the USB with others while linked. It is ignored by Git. A lost stick should be treated as a lost agent credential: revoke the agent in your Playit account. On FAT/exFAT there is no filesystem ACL protection. Only the localhost panel may perform account/tunnel operations; the remote/LAN panel cannot access the claim link.
+
+The agent starts automatically when HostStick starts after successful linking. **Stop agent** stops all this stick's Playit tunnels and disables its autostart, but retains the key; **Remove this tunnel** deletes only the selected dedicated tunnel and may release its address. If HostStick reassigns a game port, the agent is stopped to avoid forwarding the old destination; remove the stale managed tunnel and reconnect. Never expose the HostStick admin panel through Playit. A running agent and assigned address do not prove external reachability.
+
+Validation: SHA-256 verified official Windows x64 and Linux x64 downloads; native Linux daemon private stdio handshake and shutdown with no account, HTTP/local-only access tests and mocked cloud provisioning. The live account-claim and actual remote Minecraft connection require a real Playit account and remain unverified.
+
+### External agent (manual alternative)
+
 For friends outside your network without port forwarding, install the official [Playit agent](https://playit.gg/) on the HostStick computer, link it to your Playit account, and create a Minecraft Java tunnel on the [tunnels dashboard](https://playit.gg/account/tunnels).
 
 1. In the HostStick server overview, note the **LOCALHOST** game port (for example 64005).
@@ -69,6 +83,10 @@ For friends outside your network without port forwarding, install the official [
 4. Keep both the game server and Playit agent running. Test from another network.
 
 The saved address is shown on the server card and detail page. It survives restarting HostStick and can be edited or cleared by the local host or authenticated remote admin. No Playit key or password is stored. HostStick does not provision/manage the external tunnel or claim it is online; verify the tunnel in Playit. The original HostStick Relay is independent and can stay off. Never tunnel the HostStick administration port. Enable the Minecraft whitelist and keep online authentication enabled.
+
+## Windows automatic startup
+
+Open **tools/AutoStart HostStick (Windows).bat** as your own user with administrator approval for Task Scheduler registration. Choose automatic startup at boot (the task runs under your Windows account, no interactive sign-in required) or the no-password login-trigger option. The stick must remain connected and its matching volume must be accessible. The boot task uses HostStick's existing start mode and starts enabled servers, with a localhost-only administration panel; the configured portable Playit agent starts with HostStick. See [Windows auto-start instructions (NL)](README-AutoStart-NL.md). This is optional and can be removed from the same tool.
 
 ## Backups
 
@@ -88,7 +106,7 @@ In a local test fixture, the initial Restic repository was approximately 6 MB at
 | Alpha 1 | Assetto Corsa race server integration, live map and timing, session pace and history. |
 | Alpha 2 | 21-day hotlap challenges, Geyser/Via toggles with update checks, native Bedrock server. |
 | Alpha 3 | Custom car/track selection and player downloads, optional Java client MRPack sharing, scheduled compressed rclone ZIP backups. |
-| **Alpha 4** | Multiple independent backup destinations, Restic deduplication, per-destination status, safe snapshot-to-ZIP recovery, Windows runtime fixes, direct public IPv4 display and per-server Playit address display. |
+| **Alpha 4** | Multiple independent backup destinations, Restic deduplication, per-destination status, safe snapshot-to-ZIP recovery, Windows runtime fixes, direct public IPv4 display, per-server Playit address display, experimental portable Playit account claim and tunnel provisioning, optional Windows boot/logon startup. |
 
 - [Alpha 4 quick start (NL)](README-HostStick-Alpha4-NL.md)
 - [Alpha 3 overview (NL)](README-HostStick-Alpha3-NL.md)
