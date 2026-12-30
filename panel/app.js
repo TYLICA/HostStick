@@ -3282,7 +3282,7 @@ async function createServer(
             "Choose an installed Minecraft version."
         );
 
-        notifyCreateError("#create-software");
+        notifyCreateError("#create-software-field");
 
         return;
     }
@@ -3424,7 +3424,7 @@ function createErrorField(message) {
         || text.includes("software")
         || text.includes("installed")
     ) {
-        return "#create-software";
+        return "#create-software-field";
     }
 
     return null;
@@ -9507,7 +9507,7 @@ const TOUR_STEPS = [
         route: "/servers"
     },
     {
-        selector: "#create-software",
+        selector: "#create-software-field",
         title: "Software and version",
         text: "Pick your server software and the Minecraft version to run it on. HostStick defaults to one you already installed.",
         advance: "next",
@@ -9539,6 +9539,7 @@ const TOUR_STEPS = [
         title: "The server icon",
         text: "The icon is the first box now. It is what players see next to your server in their multiplayer list.",
         advance: "next",
+        inert: true,
         route: "#current-server",
         tab: "configuration"
     },
@@ -9547,6 +9548,7 @@ const TOUR_STEPS = [
         title: "Memory and restarts",
         text: "Maximum memory is the RAM ceiling; minimum is where it starts. The checkbox adds this server to the scheduled restart group.",
         advance: "next",
+        inert: true,
         route: "#current-server",
         tab: "configuration"
     },
@@ -9555,6 +9557,7 @@ const TOUR_STEPS = [
         title: "General settings",
         text: "Each group of settings is its own box now. MOTD, max players, difficulty and game mode live here.",
         advance: "next",
+        inert: true,
         route: "#current-server",
         tab: "configuration"
     },
@@ -9563,6 +9566,7 @@ const TOUR_STEPS = [
         title: "World settings",
         text: "Lower render and simulation distance if the server lags; spawn protection, flight, world type and the seed live here too.",
         advance: "next",
+        inert: true,
         route: "#current-server",
         tab: "configuration"
     },
@@ -9578,6 +9582,7 @@ const TOUR_STEPS = [
         title: "Rules, grouped",
         text: "Game rules are grouped into boxes too: mobs, survival, blocks, chat and more. They apply live while the server runs.",
         advance: "next",
+        inert: true,
         route: "#current-server",
         tab: "gamerules"
     },
