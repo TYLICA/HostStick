@@ -59,6 +59,17 @@ See [launcher documentation](LAUNCHERS/README.md). Never unplug the drive while 
 
 Local players can join on the LAN. For remote players, the original project supports [HostStick-Relay](https://github.com/dancrafthero/HostStick-Relay), which you set up separately. Do not expose the unprotected local administration port directly to the internet. Custom player download links are a separate sharing feature; only publish content you have permission to distribute.
 
+## Playit.gg (Minecraft Java)
+
+For friends outside your network without port forwarding, install the official [Playit agent](https://playit.gg/) on the HostStick computer, link it to your Playit account, and create a Minecraft Java tunnel on the [tunnels dashboard](https://playit.gg/account/tunnels).
+
+1. In the HostStick server overview, note the **LOCALHOST** game port (for example 64005).
+2. In Playit, configure that tunnel's origin to **127.0.0.1** and this exact game port, not the default 25565 unless your server really uses that port.
+3. In the HostStick overview, use **PLAYIT.GG > Set up**. Paste the Playit **Public Address** (hostname, hostname:port, or public IPv4:port), then Save. Copy it for friends. Each Java server has its own saved address.
+4. Keep both the game server and Playit agent running. Test from another network.
+
+The saved address is shown on the server card and detail page. It survives restarting HostStick and can be edited or cleared by the local host or authenticated remote admin. No Playit key or password is stored. HostStick does not provision/manage the external tunnel or claim it is online; verify the tunnel in Playit. The original HostStick Relay is independent and can stay off. Never tunnel the HostStick administration port. Enable the Minecraft whitelist and keep online authentication enabled.
+
 ## Backups
 
 **Backups > Cloud & duplicate backups** lets you configure more than one independent destination. The free software does not provide unlimited free cloud storage. Use your own private remote and keep the Restic repository password independently of the USB drive.
@@ -77,7 +88,7 @@ In a local test fixture, the initial Restic repository was approximately 6 MB at
 | Alpha 1 | Assetto Corsa race server integration, live map and timing, session pace and history. |
 | Alpha 2 | 21-day hotlap challenges, Geyser/Via toggles with update checks, native Bedrock server. |
 | Alpha 3 | Custom car/track selection and player downloads, optional Java client MRPack sharing, scheduled compressed rclone ZIP backups. |
-| **Alpha 4** | Multiple independent backup destinations, Restic deduplication, per-destination status and safe snapshot-to-ZIP recovery. |
+| **Alpha 4** | Multiple independent backup destinations, Restic deduplication, per-destination status, safe snapshot-to-ZIP recovery, Windows runtime fixes, direct public IPv4 display and per-server Playit address display. |
 
 - [Alpha 4 quick start (NL)](README-HostStick-Alpha4-NL.md)
 - [Alpha 3 overview (NL)](README-HostStick-Alpha3-NL.md)
