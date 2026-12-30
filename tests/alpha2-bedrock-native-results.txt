@@ -1,0 +1,9 @@
+test_create_save_backup (test_bedrock.BedrockTests.test_create_save_backup) ... ok
+test_native (test_bedrock.BedrockTests.test_native) ... Native BDS version: 1.26.71.1 persisted world and graceful stop
+ok
+test_reject (test_bedrock.BedrockTests.test_reject) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 23.567s
+
+OK

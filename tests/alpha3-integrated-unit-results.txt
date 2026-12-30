@@ -1,0 +1,19 @@
+.s....................................
+----------------------------------------------------------------------
+Ran 38 tests in 4.796s
+
+OK (skipped=1)
+PASS: per-car ranking, practice resets, challenge deadline, wrong-track/qualify exclusions, archive and separate challenge
+PASS: sample deviation, duplicate packet, invalid cut, distinct sessions, historical session, malformed packet
+[HostStick HTTP] "GET /api/servers/roy/client-pack HTTP/1.1" 401 -
+[HostStick HTTP] "POST /api/servers/roy/client-pack/upload HTTP/1.1" 401 -
+[HostStick HTTP] "POST /api/servers/roy/client-pack/upload HTTP/1.1" 201 -
+[HostStick HTTP] "POST /api/servers/roy/client-pack/publish HTTP/1.1" 200 -
+[HostStick HTTP] client pack request
+[HostStick HTTP] client pack request
+[HostStick HTTP] "GET /api/servers/roy/client-pack/download HTTP/1.1" 401 -
+[HostStick HTTP] "GET /api/servers/roy/client-pack/download HTTP/1.1" 200 -
+[HostStick HTTP] client pack request
+[HostStick HTTP] client pack request
+[HostStick HTTP] "POST /api/servers/roy/client-pack/unpublish HTTP/1.1" 200 -
+[HostStick HTTP] client pack request

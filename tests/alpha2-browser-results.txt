@@ -1,0 +1,8 @@
+Chromium tested actual HostStick login-free local Overview with mocked releases:
+Geyser and Via switches rendered; disabled Geyser via actual HTTP POST and Via remained enabled.
+No JavaScript errors.
+Chromium tested actual HostStick Bedrock route with fresh official native BDS 1.26.71.1:
+create, start ONLINE, console list, stop, offline backup; no JavaScript errors.
+No actual Bedrock client connected; no Java multiplayer runtime tested.
+Chromium tested actual race panel with synthetic version-4 UDP practice packets:
+six drivers online, circuit map, 21-day challenge open, 60 recorded valid laps after process restart; no JavaScript errors.

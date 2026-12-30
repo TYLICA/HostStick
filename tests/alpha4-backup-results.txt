@@ -1,0 +1,39 @@
+test_bedrock_scheduled_and_skip_running (test_cloud_backups.CloudTests.test_bedrock_scheduled_and_skip_running) ... ok
+test_failed_transfer_preserves_local (test_cloud_backups.CloudTests.test_failed_transfer_preserves_local) ... ok
+test_immutable_conflict (test_cloud_backups.CloudTests.test_immutable_conflict) ... ok
+test_live_deferred_not_retryable (test_cloud_backups.CloudTests.test_live_deferred_not_retryable) ... ok
+test_real_transfer_restore_deflate_and_lzma (test_cloud_backups.CloudTests.test_real_transfer_restore_deflate_and_lzma) ... ok
+test_settings_validation (test_cloud_backups.CloudTests.test_settings_validation) ... ok
+test_bedrock_restore (test_cloud_multi.MultiCloudTests.test_bedrock_restore) ... ok
+test_mixed_zip_and_restic_and_migration (test_cloud_multi.MultiCloudTests.test_mixed_zip_and_restic_and_migration) ... ok
+test_multi_dedup_restore_retry_and_failure (test_cloud_multi.MultiCloudTests.test_multi_dedup_restore_retry_and_failure) ... ok
+test_validate_targets_and_secret_storage (test_cloud_multi.MultiCloudTests.test_validate_targets_and_secret_storage) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 79.988s
+
+OK
+PACKED first/second (bytes): {'drive': 6293183, 'onedrive': 6292695} {'drive': 1008, 'onedrive': 861}
+REPOSITORY GROWTH first/second (bytes): {'drive': (6294488, 1952), 'onedrive': (6293798, 1806)}
+
+HTTP integration (actual loopback panel endpoints):
+[HostStick HTTP] "GET /api/cloud-backups HTTP/1.1" 200 -
+[HostStick HTTP] "POST /api/cloud-backups HTTP/1.1" 200 -
+[HostStick HTTP] "POST /api/cloud-backups/init HTTP/1.1" 200 -
+[HostStick HTTP] "POST /api/cloud-backups/test HTTP/1.1" 200 -
+[HostStick HTTP] "POST /api/cloud-backups/init HTTP/1.1" 200 -
+[HostStick HTTP] "POST /api/cloud-backups/test HTTP/1.1" 200 -
+[HostStick HTTP] "POST /api/servers/CloudExample/backups HTTP/1.1" 201 -
+[HostStick HTTP] "POST /api/servers/CloudExample/backups HTTP/1.1" 201 -
+[HostStick HTTP] "POST /api/cloud-backups/snapshots HTTP/1.1" 200 -
+[HostStick HTTP] "POST /api/cloud-backups/recover HTTP/1.1" 200 -
+[HostStick HTTP] "POST /api/cloud-backups/snapshots HTTP/1.1" 200 -
+[HostStick HTTP] "POST /api/cloud-backups/recover HTTP/1.1" 200 -
+[HostStick HTTP] "GET /api/servers/CloudExample/backups HTTP/1.1" 200 -
+[HostStick HTTP] "GET /backups HTTP/1.1" 200 -
+[HostStick HTTP] "GET /cloud-backups.js HTTP/1.1" 200 -
+[HostStick HTTP] "POST /api/prefs HTTP/1.1" 200 -
+HTTP integration PASS: settings, 2 destination init/test, 2 Java backups, snapshots from both, recovered local ZIP twice, unchanged live instance, panel HTML
+
+Headless Chromium UI:
+Browser PASS: viewed two destinations, added local-disk ZIP third, saved setting, checked restic connection, browsed two snapshots, recovered a new local ZIP

@@ -1,0 +1,14 @@
+PASS: installed mod metadata discovered
+PASS: admin panel content card
+PASS: sharing defaults OFF
+PASS: unsafe protocols and URL credentials refused
+PASS: port collision blocked
+PASS: new template car visible for existing instance
+PASS: new car imported; existing content not overwritten
+PASS: native selection and CM discovery suffix
+PASS: selected authorized CM links only
+PASS: CM durations and wrapper port
+PASS: no credentials, GUID or unselected URL published
+PASS: escaped fallback page and CM join link
+PASS: public port cannot access admin, local files or mutate server
+PASS: player port closes when server stops

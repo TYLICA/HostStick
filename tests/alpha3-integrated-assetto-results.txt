@@ -1,0 +1,41 @@
+Fixture HTTP port 46295
+PASS: ordinary HostStick entry point
+PASS: Minecraft list unaffected
+PASS: Minecraft navigation contains race mode
+PASS: real race dashboard route
+PASS: runtime detected, initial state empty
+PASS: isolated ports
+PASS: create server via actual API
+PASS: start fixture process via HostStick adapter
+PASS: real UDP session packet decoded
+PASS: live UDP status
+PASS: driver identification and timing order
+PASS: lap times and deltas
+PASS: pace average and sample deviation exclude cut laps
+PASS: historical session pace matches live pace
+PASS: pace can favour more consistent driver despite slower best lap
+PASS: real UDP x/z speed telemetry
+PASS: licensed-map-compatible config read
+PASS: map PNG API
+PASS: persisted lap history
+PASS: running edit blocked
+PASS: path traversal blocked
+PASS: complete weekend config preserved
+PASS: stop weekend fixture
+PASS: practice only loop configuration
+PASS: 24-hour native practice period
+PASS: three week persistent deadline
+PASS: hotlap best-time rank
+PASS: pace rank independent from fastest lap
+PASS: best three average requires three valid laps
+PASS: leaderboard persists with all drivers offline
+PASS: challenge rules locked
+PASS: same drivers and event preserved across actual process restart
+PASS: per-session pace remains distinct from challenge totals
+PASS: stop hotlap fixture
+PASS: challenge can close without deleting results
+PASS: new challenge has empty classification
+PASS: archived challenge remains accessible
+PASS: stop fixture process via HostStick adapter
+PASS: history retained after stopping
+ALL INTEGRATION TESTS PASSED

@@ -1,0 +1,22 @@
+test_auto_update_and_fail (test_crossplay.Tests.test_auto_update_and_fail) ... ok
+test_corrupt_no_partial (test_crossplay.Tests.test_corrupt_no_partial) ... ok
+test_current_geyser_transport (test_crossplay.Tests.test_current_geyser_transport) ... ok
+test_disable_independently_offline (test_crossplay.Tests.test_disable_independently_offline) ... ok
+test_fabric_dependency (test_crossplay.Tests.test_fabric_dependency) ... ok
+test_generated_default_config (test_crossplay.Tests.test_generated_default_config) ... ok
+test_manual_not_touched (test_crossplay.Tests.test_manual_not_touched) ... ok
+test_paper_both_disable (test_crossplay.Tests.test_paper_both_disable) ... ok
+test_port_collision (test_crossplay.Tests.test_port_collision) ... ok
+test_prerelease_requires_opt_in (test_crossplay.Tests.test_prerelease_requires_opt_in) ... ok
+test_running_refuses (test_crossplay.Tests.test_running_refuses) ... ok
+test_secure_access_restricts_even_without_auto_update (test_crossplay.Tests.test_secure_access_restricts_even_without_auto_update) ... ok
+test_stable_release_preferred (test_crossplay.Tests.test_stable_release_preferred) ... ok
+test_tampered (test_crossplay.Tests.test_tampered) ... ok
+test_transaction_rollback (test_crossplay.Tests.test_transaction_rollback) ... ok
+test_unsafe_manifest (test_crossplay.Tests.test_unsafe_manifest) ... ok
+test_unsupported (test_crossplay.Tests.test_unsupported) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 0.170s
+
+OK

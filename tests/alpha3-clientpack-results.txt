@@ -1,0 +1,29 @@
+test_admin_public_lifecycle_persistence (test_clientpack.Tests.test_admin_public_lifecycle_persistence) ... ok
+test_bundle_requires_explicit_rights (test_clientpack.Tests.test_bundle_requires_explicit_rights) ... ok
+test_duplicate_and_symlink_paths (test_clientpack.Tests.test_duplicate_and_symlink_paths) ... ok
+test_http_local_remote (test_clientpack.Tests.test_http_local_remote) ... ok
+test_import_keeps_server_unchanged (test_clientpack.Tests.test_import_keeps_server_unchanged) ... ok
+test_incomplete_upload (test_clientpack.Tests.test_incomplete_upload) ... ok
+test_invalid_upload_does_not_replace_published (test_clientpack.Tests.test_invalid_upload_does_not_replace_published) ... ok
+test_private_secret_or_unknown_path_blocked (test_clientpack.Tests.test_private_secret_or_unknown_path_blocked) ... ok
+test_reimport_revokes_link (test_clientpack.Tests.test_reimport_revokes_link) ... ok
+test_tampered_published_pack_denied (test_clientpack.Tests.test_tampered_published_pack_denied) ... ok
+test_url_hash_and_env_validation (test_clientpack.Tests.test_url_hash_and_env_validation) ... ok
+test_version_mismatch_and_changed_server (test_clientpack.Tests.test_version_mismatch_and_changed_server) ... ok
+
+----------------------------------------------------------------------
+Ran 12 tests in 0.638s
+
+OK
+[HostStick HTTP] "GET /api/servers/roy/client-pack HTTP/1.1" 401 -
+[HostStick HTTP] "POST /api/servers/roy/client-pack/upload HTTP/1.1" 401 -
+[HostStick HTTP] "POST /api/servers/roy/client-pack/upload HTTP/1.1" 201 -
+[HostStick HTTP] "POST /api/servers/roy/client-pack/publish HTTP/1.1" 200 -
+[HostStick HTTP] client pack request
+[HostStick HTTP] client pack request
+[HostStick HTTP] "GET /api/servers/roy/client-pack/download HTTP/1.1" 401 -
+[HostStick HTTP] "GET /api/servers/roy/client-pack/download HTTP/1.1" 200 -
+[HostStick HTTP] client pack request
+[HostStick HTTP] client pack request
+[HostStick HTTP] "POST /api/servers/roy/client-pack/unpublish HTTP/1.1" 200 -
+[HostStick HTTP] client pack request
