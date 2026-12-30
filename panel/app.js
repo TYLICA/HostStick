@@ -968,6 +968,7 @@ async function loadServers() {
                 "/api/servers"
             );
 
+        const oldDetail = state.currentServer && findServer(state.currentServer);
         state.servers =
             Array.isArray(result)
                 ? result
@@ -991,9 +992,12 @@ async function loadServers() {
             // the five-second background refresh. This keeps
             // the console element and its scroll position intact.
             if (!detailAlreadyShowing) {
-                renderServerDetail(
-                    route.server
-                );
+                renderServerDetail(route.server);
+            } else {
+                const current = findServer(route.server);
+                if (oldDetail && current && (oldDetail.playit_address !== current.playit_address || oldDetail.playit_managed !== current.playit_managed)) {
+                    refreshAddressCard(current);
+                }
             }
         }
 
@@ -3791,9 +3795,10 @@ function playitAddressRowHtml(server) {
     return '<div class="addr-row" id="playit-address-row" style="flex-wrap:wrap;"><span class="addr-switch-space"></span>' +
         '<span class="addr-label">PLAYIT.GG</span>' + value +
         (address ? '<button type="button" class="secondary-button" data-playit-copy>Copy</button>' : '') +
-        '<button type="button" class="secondary-button" data-playit-edit>' + (address ? 'Edit' : 'Set up') + '</button></div>' +
+        '<button type="button" class="secondary-button" data-playit-portable>' + (server.playit_managed ? 'Manage' : 'Portable setup') + '</button>' +
+        (!server.playit_managed ? '<button type="button" class="secondary-button" data-playit-edit>Manual</button>' : '') + '</div>' +
         '<div class="muted" style="font-size:12px;line-height:1.45;padding-left:44px;">' +
-        (address ? 'Saved player address (connection not verified). ' : 'Optional external tunnel; no HostStick relay required. ') +
+        (server.playit_managed ? 'Portable Playit tunnel (check Manage for status). ' : address ? 'Saved player address (connection not verified). ' : 'Optional external tunnel; no HostStick relay required. ') +
         'Playit origin: 127.0.0.1:' + escapeHtml(String(server.port || "")) + ' (Minecraft Java TCP). Keep the Playit agent running.</div>';
 }
 
@@ -3840,11 +3845,116 @@ function openPlayitDialog(server) {
     });
 }
 
+function openPortablePlayitDialog(server) {
+    if ($("playit-portable-modal")) return;
+    const modal = document.createElement("div");
+    modal.id = "playit-portable-modal";
+    modal.className = "modal-backdrop";
+    modal.innerHTML = '<div class="modal"><div class="modal-header"><div><span class="eyebrow">PORTABLE PLAYIT</span><h2>Connect &amp; publish</h2></div>' +
+        '<button type="button" class="icon-button" data-portable-close aria-label="Close">×</button></div>' +
+        '<p>Publish this Minecraft Java server on <code>127.0.0.1:' + escapeHtml(String(server.port)) + '</code>. HostStick downloads the verified official agent, links your Playit account using their own website, and requests one game tunnel. Keep this window open until the public address appears. Use a whitelist and online-mode.</p>' +
+        '<p class="muted">No account password is stored. The portable agent key stays on your stick. Never share the runtime/playit folder. Existing tunnels of other agents are not changed.</p>' +
+        '<div id="portable-status" role="status">Reading status…</div><div id="portable-claim"></div>' +
+        '<p class="muted">A running agent is not proof of internet reachability. Test from another network. Playit account verification and free tunnel limits apply.</p>' +
+        '<div id="portable-error" class="form-error hidden"></div>' +
+        '<div class="modal-actions" style="flex-wrap:wrap;"><button id="portable-connect" type="button" class="primary-button">Connect &amp; publish this server</button>' +
+        '<button id="portable-refresh" type="button" class="secondary-button">Refresh address</button>' +
+        '<button id="portable-disconnect" type="button" class="secondary-button">Stop agent (all Playit servers)</button>' +
+        '<button id="portable-remove" type="button" class="secondary-button">Remove this tunnel</button>' +
+        '<button type="button" data-portable-close class="secondary-button">Close</button></div></div>';
+    document.body.appendChild(modal);
+    let intent = false, busy = false, refreshPending = false;
+    const statusBox = $("portable-status"), claimBox = $("portable-claim"), errBox = $("portable-error");
+    const connect = $("portable-connect"), refresh = $("portable-refresh"), stop = $("portable-disconnect"), remove = $("portable-remove");
+    const updateServer = result => {
+        const current = findServer(server.name);
+        if (!current) return;
+        current.playit_managed = result.managed;
+        current.playit_address = result.address || "";
+        if (parseRoute().server === server.name) refreshAddressCard(current);
+        renderDashboard(); renderServersPage();
+        remove.disabled = !current.playit_managed;
+    };
+    const error = value => { errBox.textContent = errText(value); errBox.classList.remove("hidden"); };
+    async function manage(action) {
+        const result = await apiPost(serverApi(server.name,"/playit-managed"),{action});
+        updateServer(result);
+        refreshPending = Boolean(result.pending && !result.disabled);
+        if (result.disabled) statusBox.textContent = "Tunnel disabled or destination changed. Use Connect & publish to correct it, or check your Playit dashboard.";
+        else if (result.address) statusBox.textContent = "Public address: " + result.address;
+        else if (result.pending) statusBox.textContent = "Request sent. Waiting for Playit to assign a public address…";
+        return result;
+    }
+    async function tick() {
+        if (busy || !modal.isConnected) return;
+        busy = true;
+        try {
+            const status = await apiGet("/api/playit/status");
+            const phase = status.phase;
+            stop.disabled = !status.agent_running && phase !== "claim" && phase !== "installing";
+            connect.disabled = !status.supported || phase === "claim" || phase === "installing";
+            refresh.disabled = !status.ready;
+            remove.disabled = !status.linked || !(findServer(server.name) || server).playit_managed;
+            if (status.error) error(status.error);
+            if (phase === "claim" && /^https:\/\/playit\.gg\/claim\/[0-9a-f]{10}$/.test(status.claim_url || "")) {
+                if (!claimBox.querySelector("a")) {
+                    const a = document.createElement("a");
+                    a.href = status.claim_url; a.target = "_blank"; a.rel = "noopener noreferrer";
+                    a.textContent = "Sign in and approve at Playit.gg";
+                    claimBox.appendChild(a);
+                }
+                statusBox.textContent = "Waiting for your approval on Playit.gg…";
+            } else {
+                claimBox.replaceChildren();
+                if (phase === "installing") statusBox.textContent = "Downloading and verifying the official Playit agent…";
+                else if (status.ready) {
+                    statusBox.textContent = "Playit agent connected. Ready to publish.";
+                    if (intent) {
+                        intent = false;
+                        await manage("publish");
+                        refreshPending = true;
+                    } else if (refreshPending || (findServer(server.name) || server).playit_managed) {
+                        await manage("refresh");
+                    }
+                } else if (status.agent_running) statusBox.textContent = "Agent starting. Waiting for Playit connection…";
+                else statusBox.textContent = status.linked ? "Account linked; agent stopped." : "Not linked. Connect to Playit to get started.";
+            }
+        } catch (e) { intent = false; error(e); }
+        finally { busy = false; }
+    }
+    const timer = setInterval(tick, 5000);
+    function close() { clearInterval(timer); modal.remove(); }
+    modal.addEventListener("click", event => { if (event.target === modal || event.target.closest("[data-portable-close]")) close(); });
+    connect.onclick = async () => {
+        if (busy) return;
+        busy = true; intent = true; errBox.classList.add("hidden"); connect.disabled = true;
+        try { const r = await apiPost("/api/playit/connect",{}); if (r.ready) { intent = false; await manage("publish"); } }
+        catch(e) { intent=false; error(e); } finally { busy=false; tick(); }
+    };
+    refresh.onclick = async () => {
+        if (busy) return;
+        busy=true;errBox.classList.add("hidden");
+        try { await manage("refresh"); } catch(e) { error(e); } finally { busy=false; }
+    };
+    stop.onclick = async () => {
+        if (busy) return; busy=true; intent=false; refreshPending=false;
+        try { await apiPost("/api/playit/disconnect",{}); } catch(e) {error(e);} finally {busy=false;tick();}
+    };
+    remove.onclick = async () => {
+        if (busy || !window.confirm("Remove only this HostStick-created Playit tunnel? Its allocated public address may be lost.")) return;
+        busy=true; intent=false; refreshPending=false;
+        try { await manage("remove"); statusBox.textContent = "Managed tunnel removed."; }
+        catch(e) { error(e); } finally {busy=false;tick();}
+    };
+    tick();
+}
+
 document.addEventListener("click", async event => {
-    const button = event.target.closest("[data-playit-edit], [data-playit-copy]");
+    const button = event.target.closest("[data-playit-edit], [data-playit-copy], [data-playit-portable]");
     if (!button) { return; }
     const server = findServer(parseRoute().server);
     if (!server || !isMinecraft(server)) { return; }
+    if (button.hasAttribute("data-playit-portable")) { openPortablePlayitDialog(server); return; }
     if (button.hasAttribute("data-playit-edit")) {
         openPlayitDialog(server);
         return;
